@@ -1,9 +1,11 @@
 import type { Request, Response, NextFunction } from 'express';
-import type { DecodedIdToken } from 'firebase-admin/auth';
-import { adminAuth } from '../lib/firebase-admin.js';
+import {
+  verifyFirebaseIdToken,
+  type VerifiedFirebaseToken,
+} from '../lib/firebase-admin.js';
 
 export interface AuthRequest extends Request {
-  user?: DecodedIdToken;
+  user?: VerifiedFirebaseToken;
 }
 
 export const requireAuth = async (
@@ -24,7 +26,7 @@ export const requireAuth = async (
   }
 
   try {
-    req.user = await adminAuth.verifyIdToken(token);
+    req.user = await verifyFirebaseIdToken(token);
     next();
   } catch (error) {
     console.error('Error verifying Firebase ID token:', error);
@@ -48,7 +50,7 @@ export const optionalAuth = async (
     return;
   }
   try {
-    req.user = await adminAuth.verifyIdToken(token);
+    req.user = await verifyFirebaseIdToken(token);
   } catch {
     // Proceed unauthenticated for public endpoints
   }

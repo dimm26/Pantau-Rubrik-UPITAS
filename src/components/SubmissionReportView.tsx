@@ -1,23 +1,45 @@
 import { useState } from 'react';
 import {
   ArrowLeft,
-  CheckCircle2,
+  Check,
   Download,
   FileText,
   Printer,
   Trash2,
-  AlertTriangle,
 } from 'lucide-react';
 import { formatDateId, formatScore, getItemScoreValue } from '../lib/scoring.ts';
-import { downloadSubmissionPdf } from '../lib/pdfExport.ts';
+import {
+  downloadSubmissionPdf,
+  formatDayDateId,
+  formatGradeLegendLines,
+} from '../lib/pdfExport.ts';
 import { formatBytes } from '../lib/fileUtils.ts';
-import { FORMULA_LABELS, type SubmissionDetail } from '../lib/types.ts';
+import type { RubricItem, SubmissionDetail } from '../lib/types.ts';
 
 interface SubmissionReportViewProps {
   submission: SubmissionDetail;
   onBack: () => void;
   onDelete?: (id: number) => Promise<void>;
   canDelete?: boolean;
+}
+
+function detectScaleCols(items: RubricItem[]): number[] | null {
+  if (items.length === 0) return [1, 2, 3, 4];
+  if (
+    items.every(
+      (it) => it.inputType === 'scale_1_4' || (it.minScore >= 0 && it.minScore <= 1 && it.maxScore === 4),
+    )
+  ) {
+    return [1, 2, 3, 4];
+  }
+  if (
+    items.every(
+      (it) => it.inputType === 'scale_1_5' || (it.minScore >= 0 && it.minScore <= 1 && it.maxScore === 5),
+    )
+  ) {
+    return [1, 2, 3, 4, 5];
+  }
+  return null;
 }
 
 export function SubmissionReportView({
@@ -55,7 +77,25 @@ export function SubmissionReportView({
     }
   };
 
-  const formulaInfo = FORMULA_LABELS[submission.rubricSnapshot.formulaType];
+  const rubric = submission.rubricSnapshot;
+  const components = rubric.components ?? [];
+  const allItems = components.flatMap((c) => c.items ?? []);
+  const scaleCols = detectScaleCols(allItems);
+  const showCompHeaders = components.length > 1;
+  const rawMax = allItems.reduce((acc, it) => acc + (it.maxScore > 0 ? it.maxScore : 1), 0);
+  const legendLines = formatGradeLegendLines(rubric.gradeThresholds, rubric.scaleMax);
+  const committeeClean = submission.committeeName.trim().toUpperCase();
+  const activityLine = committeeClean
+    ? committeeClean.startsWith('KEPENGAWASAN')
+      ? committeeClean
+      : `KEPENGAWASAN ${committeeClean}`
+    : 'KEPENGAWASAN KEGIATAN KEPANITIAAN';
+
+  const imageAtts = submission.attachments.filter((a) => a.mimeType.startsWith('image/'));
+  const otherAtts = submission.attachments.filter((a) => !a.mimeType.startsWith('image/'));
+  const totalCols = scaleCols ? 2 + scaleCols.length + 2 : 5;
+
+  let runningNumber = 0;
 
   return (
     <div className="space-y-6">
@@ -132,317 +172,442 @@ export function SubmissionReportView({
         </div>
       )}
 
-      {/* Printable Official Report Document (kept white like printed paper) */}
-      <article className="print-document mx-auto max-w-4xl rounded-xl border border-[#E6DDD8] bg-white p-6 text-[#1B1314] shadow-sm dark:border-[#31262A] sm:p-10">
-        {/* Top Crimson + Gold Heritage Rule */}
-        <div className="h-1.5 w-full rounded-sm bg-gradient-to-r from-[#8E1515] via-[#B91C1C] to-[#D4A017]" />
-
-        {/* Header */}
-        <div className="mt-6 flex flex-col justify-between gap-4 border-b border-[#E6DDD8] pb-6 sm:flex-row sm:items-start">
-          <div>
-            <p className="text-xs font-medium text-[#625655]">
-              Dokumen Hasil Pengawasan Kepanitiaan
+      {/* Official HMPGSD Landscape Paper Preview */}
+      <article
+        className="print-document mx-auto max-w-6xl rounded-xl border border-[#E6DDD8] bg-white px-6 py-8 text-black shadow-sm dark:border-[#31262A] sm:px-12 sm:py-10"
+        style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+      >
+        {/* Kop Surat Header */}
+        <header className="relative flex flex-col items-center gap-3 sm:flex-row sm:justify-center">
+          <img
+            src="/assets/hmpgsd-logo.png"
+            alt="Logo HMPGSD UPI Kampus Tasikmalaya"
+            className="h-24 w-24 shrink-0 object-contain sm:absolute sm:left-4 sm:top-1/2 sm:-translate-y-1/2"
+          />
+          <div className="text-center leading-snug sm:px-28">
+            <p className="text-sm font-bold tracking-wide sm:text-[15px]">{activityLine}</p>
+            <p className="text-sm font-bold tracking-wide sm:text-[15px]">
+              HIMPUNAN MAHASISWA PENDIDIKAN GURU SEKOLAH DASAR
             </p>
-            <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#1B1314]">
-              {submission.rubricSnapshot.title}
-            </h1>
-            <p className="mt-1.5 text-sm text-[#625655]">
-              {submission.rubricSnapshot.code}
-              <span className="mx-2" aria-hidden="true">·</span>
-              {submission.rubricSnapshot.category}
-              <span className="mx-2" aria-hidden="true">·</span>
-              {formulaInfo?.name || submission.rubricSnapshot.formulaType}
+            <p className="text-sm font-bold tracking-wide sm:text-[15px]">
+              DEWAN LEGISLATIF HMPGSD XII
+            </p>
+            <p className="text-sm font-bold tracking-wide sm:text-[15px]">
+              UNIVERSITAS PENDIDIKAN INDONESIA
+            </p>
+            <p className="text-sm font-bold tracking-wide sm:text-[15px]">
+              KAMPUS TASIKMALAYA
+            </p>
+            <p className="mt-0.5 text-xs sm:text-[13px]">
+              Sekretariat: Gedung PKM Jalan Dadaha 18 Kota Tasikmalaya
             </p>
           </div>
-          <div className="shrink-0 sm:text-right">
-            <p className="font-mono text-sm font-semibold text-[#B91C1C] tabular-nums">
-              {submission.submissionCode}
-            </p>
-            <p className="mt-1 text-xs text-[#625655]">
-              Diarsipkan {formatDateId(submission.createdAt)}
-            </p>
+        </header>
+
+        {/* Double horizontal kop rule */}
+        <div className="mt-3 border-t-[3.5px] border-b border-black pb-[3px]" />
+
+        {/* Document Title */}
+        <div className="mt-5 text-center leading-snug">
+          <h1
+            className="text-sm font-bold uppercase tracking-wide sm:text-[15px]"
+            style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+          >
+            RUBRIK PENGAWASAN
+          </h1>
+          <p className="text-sm font-bold uppercase tracking-wide sm:text-[15px]">
+            {rubric.title}
+          </p>
+        </div>
+
+        {/* Metadata Block */}
+        <div className="mt-4 space-y-1 text-sm sm:text-[15px]">
+          <div className="flex items-baseline gap-2">
+            <span className="w-32 shrink-0">Nama Pengawas</span>
+            <span>:</span>
+            <span>{submission.assessorName || '-'}</span>
+          </div>
+          <div className="flex items-baseline gap-2">
+            <span className="w-32 shrink-0">Hari, Tanggal</span>
+            <span>:</span>
+            <span>{formatDayDateId(submission.assessmentDate)}</span>
           </div>
         </div>
 
-        {/* Identity + Score Summary */}
-        <div className="mt-6 grid gap-6 md:grid-cols-12">
-          <dl className="grid grid-cols-1 gap-y-3 text-sm sm:grid-cols-2 sm:gap-x-6 md:col-span-8">
-            <div>
-              <dt className="text-xs text-[#625655]">Nama Lengkap Pengawas</dt>
-              <dd className="mt-0.5 font-semibold text-[#1B1314]">{submission.assessorName}</dd>
-            </div>
-            <div>
-              <dt className="text-xs text-[#625655]">NIM</dt>
-              <dd className="mt-0.5 font-mono font-semibold text-[#1B1314] tabular-nums">
-                {submission.assessorNim}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-[#625655]">Tanggal Pengisian</dt>
-              <dd className="mt-0.5 font-medium text-[#1B1314]">
-                {formatDateId(submission.assessmentDate)}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-xs text-[#625655]">Kepanitiaan / Kegiatan</dt>
-              <dd className="mt-0.5 font-medium text-[#1B1314]">
-                {submission.committeeName || '-'}
-              </dd>
-            </div>
-          </dl>
-
-          <div className="flex flex-col justify-center rounded-lg border border-[#E6DDD8] bg-[#FAF7F5] p-5 text-center md:col-span-4">
-            <span className="text-xs font-medium text-[#625655]">Nilai Akhir</span>
-            <div className="mt-1 flex items-baseline justify-center gap-1.5">
-              <span className="font-mono text-4xl font-bold text-[#B91C1C] tabular-nums">
-                {formatScore(submission.finalScore)}
-              </span>
-              <span className="font-mono text-sm text-[#625655] tabular-nums">
-                / {formatScore(submission.rubricSnapshot.scaleMax)}
-              </span>
-            </div>
-            <p className="mt-1.5 text-sm font-semibold text-[#1B1314]">
-              Predikat {submission.gradeLetter} · {submission.gradeLabel}
-            </p>
-            <p
-              className={`mt-1 inline-flex items-center justify-center gap-1 text-xs font-medium ${
-                submission.passed ? 'text-[#0F766E]' : 'text-[#B91C1C]'
-              }`}
-            >
-              {submission.passed ? (
+        {/* Main Official Table */}
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[780px] border-collapse border border-black text-xs sm:text-[13px]">
+            <thead>
+              {scaleCols ? (
                 <>
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Memenuhi Standar
+                  <tr>
+                    <th
+                      rowSpan={2}
+                      className="w-11 border border-black px-2 py-2 text-center font-bold align-middle"
+                    >
+                      No
+                    </th>
+                    <th
+                      rowSpan={2}
+                      className="w-[24%] border border-black px-3 py-2 text-center font-bold align-middle"
+                    >
+                      Indikator
+                    </th>
+                    <th
+                      colSpan={scaleCols.length}
+                      className="border border-black px-2 py-1.5 text-center font-bold align-middle"
+                    >
+                      Nilai
+                    </th>
+                    <th
+                      rowSpan={2}
+                      className="w-[34%] border border-black px-3 py-2 text-center font-bold align-middle"
+                    >
+                      Deskripsi
+                    </th>
+                    <th
+                      rowSpan={2}
+                      className="w-[21%] border border-black px-3 py-2 text-center font-bold align-middle"
+                    >
+                      Keterangan
+                    </th>
+                  </tr>
+                  <tr>
+                    {scaleCols.map((num) => (
+                      <th
+                        key={num}
+                        className="w-8 border border-black px-1 py-1 text-center font-bold align-middle"
+                      >
+                        {num}
+                      </th>
+                    ))}
+                  </tr>
                 </>
               ) : (
-                <>
-                  <AlertTriangle className="h-3.5 w-3.5" />
-                  Perlu Tindak Lanjut
-                </>
+                <tr>
+                  <th className="w-11 border border-black px-2 py-2 text-center font-bold">No</th>
+                  <th className="w-[27%] border border-black px-3 py-2 text-center font-bold">
+                    Indikator
+                  </th>
+                  <th className="w-24 border border-black px-2 py-2 text-center font-bold">Skor</th>
+                  <th className="w-[35%] border border-black px-3 py-2 text-center font-bold">
+                    Deskripsi
+                  </th>
+                  <th className="w-[21%] border border-black px-3 py-2 text-center font-bold">
+                    Keterangan
+                  </th>
+                </tr>
               )}
+            </thead>
+            <tbody>
+              {components.map((comp) => (
+                <FragmentRows
+                  key={comp.code}
+                  comp={comp}
+                  showCompHeader={showCompHeaders}
+                  totalCols={totalCols}
+                  scaleCols={scaleCols}
+                  scores={submission.scores}
+                  itemNotes={submission.itemNotes}
+                  nextNumber={() => {
+                    runningNumber += 1;
+                    return runningNumber;
+                  }}
+                />
+              ))}
+
+              {/* Summary Formula Row */}
+              <tr>
+                <td colSpan={2} className="border border-black px-3 py-3 align-middle">
+                  {rubric.formulaType === 'sum_max' && scaleCols ? (
+                    <div className="text-[13px] italic leading-tight">
+                      <p className="mb-1">Nilai (N)</p>
+                      <div className="flex items-center gap-1.5">
+                        <span>= (</span>
+                        <span className="inline-flex flex-col items-center text-center">
+                          <span className="border-b border-black px-1.5 pb-0.5">Total skor</span>
+                          <span className="pt-0.5">
+                            Jumlah indikator x {scaleCols[scaleCols.length - 1]}
+                          </span>
+                        </span>
+                        <span>) x {formatScore(rubric.scaleMax)}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-[13px] leading-snug">
+                      <p className="italic">Nilai (N)</p>
+                      <p className="mt-0.5 text-xs">
+                        {rubric.formulaType === 'weighted_component'
+                          ? 'Jumlah (Nilai Komponen x Bobot%)'
+                          : rubric.formulaType === 'weighted_item'
+                            ? 'Jumlah ((Skor / Skor Maks) x Bobot Butir)'
+                            : rubric.formulaType === 'custom_expression'
+                              ? rubric.customFormula || 'Rumus Kustom'
+                              : `Rata-rata ${allItems.length} indikator (skala ${formatScore(rubric.scaleMax)})`}
+                      </p>
+                    </div>
+                  )}
+                </td>
+                <td
+                  colSpan={scaleCols ? scaleCols.length : 1}
+                  className="border border-black px-2 py-3 text-center text-base font-bold align-middle tabular-nums"
+                >
+                  {formatScore(submission.finalScore)}
+                </td>
+                <td className="border border-black px-3 py-3 align-middle text-xs leading-relaxed">
+                  <p>
+                    Total skor mentah: <strong>{formatScore(submission.rawScore)}</strong> /{' '}
+                    {formatScore(rawMax)}
+                  </p>
+                  <p>Jumlah indikator: {allItems.length} butir</p>
+                </td>
+                <td className="border border-black px-3 py-3 align-top text-xs leading-snug sm:text-[13px]">
+                  <p className="font-bold">Huruf Mata Kegiatan</p>
+                  <p className="mt-1 pl-2">
+                    Kriteria: <strong>{submission.gradeLetter}</strong> ({submission.gradeLabel})
+                  </p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        {/* Final Score + Grade Criteria Legend Box */}
+        <div className="mt-5 grid grid-cols-1 border border-black md:grid-cols-12">
+          <div className="flex flex-col justify-center border-b border-black p-3 md:col-span-4 md:border-b-0 md:border-r">
+            <p className="text-[13px] italic">Nilai Akhir</p>
+            <div className="mt-1 flex items-center gap-2 text-xs italic">
+              <span>=</span>
+              <span className="inline-flex flex-col items-center text-center">
+                <span className="border-b border-black px-1.5 pb-0.5">
+                  Total Skor Terbobot / Nilai (N)
+                </span>
+                <span className="pt-0.5">Skala Maksimal ({formatScore(rubric.scaleMax)})</span>
+              </span>
+            </div>
+            <p className="mt-2 text-right text-sm font-bold tabular-nums">
+              = {formatScore(submission.finalScore)} / {formatScore(rubric.scaleMax)}
             </p>
+          </div>
+          <div className="hidden border-r border-black md:col-span-1 md:grid md:grid-cols-4">
+            <div className="border-r border-black" />
+            <div className="border-r border-black" />
+            <div className="border-r border-black" />
+            <div />
+          </div>
+          <div className="flex flex-col justify-between gap-3 p-3 sm:flex-row sm:items-start md:col-span-7">
+            <div className="text-xs leading-relaxed">
+              <p className="font-bold">
+                Status: {submission.passed ? 'Memenuhi Standar' : 'Perlu Tindak Lanjut'}
+              </p>
+              <p>Batas lulus: {formatScore(rubric.passingScore)}</p>
+              {submission.committeeName && <p>Kegiatan: {submission.committeeName}</p>}
+            </div>
+            <div className="text-xs leading-snug sm:min-w-[200px]">
+              {legendLines.map((line) => (
+                <p key={line}>{line}</p>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Component Summary */}
-        <section className="mt-8">
-          <h2 className="text-base font-bold text-[#1B1314]">1. Ringkasan Nilai per Komponen</h2>
-          <div className="mt-3 overflow-x-auto rounded-lg border border-[#E6DDD8]">
-            <table className="w-full min-w-[540px] border-collapse text-left text-sm">
-              <thead className="bg-[#FAF7F5] text-xs font-semibold text-[#625655]">
-                <tr>
-                  <th className="px-4 py-2.5">Kode</th>
-                  <th className="px-4 py-2.5">Komponen</th>
-                  <th className="px-4 py-2.5 text-right">Skor Mentah</th>
-                  <th className="px-4 py-2.5 text-right">Nilai Skala</th>
-                  <th className="px-4 py-2.5 text-right">Bobot</th>
-                  <th className="px-4 py-2.5 text-right">Kontribusi</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E6DDD8]">
-                {submission.componentResults.map((c) => (
-                  <tr key={c.componentCode}>
-                    <td className="px-4 py-2.5 font-mono text-xs font-semibold text-[#B91C1C]">
-                      {c.componentCode}
-                    </td>
-                    <td className="px-4 py-2.5 font-medium text-[#1B1314]">{c.componentTitle}</td>
-                    <td className="px-4 py-2.5 text-right font-mono text-xs text-[#625655] tabular-nums">
-                      {formatScore(c.rawTotal)} / {formatScore(c.maxTotal)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-sm text-[#1B1314] tabular-nums">
-                      {formatScore(c.normalizedScore)}
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-xs text-[#625655] tabular-nums">
-                      {formatScore(c.weight)}%
-                    </td>
-                    <td className="px-4 py-2.5 text-right font-mono text-sm font-semibold text-[#1B1314] tabular-nums">
-                      {formatScore(c.weightedContribution)}
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </section>
-
-        {/* Detailed Indicators */}
-        <section className="mt-8">
-          <h2 className="text-base font-bold text-[#1B1314]">2. Rincian Penilaian Indikator</h2>
-          <div className="mt-3 divide-y divide-[#E6DDD8] rounded-lg border border-[#E6DDD8]">
-            {submission.rubricSnapshot.components.map((comp) => (
-              <div key={comp.code} className="p-4 sm:p-5">
-                <div className="flex items-baseline justify-between gap-2 pb-3">
-                  <h3 className="text-sm font-bold text-[#1B1314]">
-                    {comp.code}. {comp.title}
-                  </h3>
-                  <span className="font-mono text-xs text-[#625655] tabular-nums">
-                    Bobot {formatScore(comp.weight)}%
-                  </span>
-                </div>
-                <div className="divide-y divide-[#EFE7E3]">
-                  {comp.items.map((item) => {
-                    const val = getItemScoreValue(item, submission.scores);
-                    const note =
-                      (item.id !== undefined ? submission.itemNotes[String(item.id)] : undefined) ??
-                      submission.itemNotes[item.code] ??
-                      '';
-                    return (
-                      <div
-                        key={item.id ?? item.code}
-                        className="flex flex-col justify-between gap-2 py-2.5 sm:flex-row sm:items-start"
-                      >
-                        <div className="min-w-0 flex-1 pr-4">
-                          <p className="text-sm text-[#1B1314]">
-                            <span className="mr-2 font-mono text-xs font-semibold text-[#625655]">
-                              {item.code}
-                            </span>
-                            {item.indicator}
-                          </p>
-                          {note && (
-                            <p className="mt-1 text-xs text-[#625655]">
-                              Catatan pengamatan: {note}
-                            </p>
-                          )}
-                        </div>
-                        <div className="shrink-0 font-mono text-sm font-semibold text-[#1B1314] tabular-nums sm:text-right">
-                          {val !== null ? `${formatScore(val)} / ${formatScore(item.maxScore)}` : '-'}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
-        </section>
-
-        {/* Notes & Evaluation */}
-        <section className="mt-8">
-          <h2 className="text-base font-bold text-[#1B1314]">3. Catatan, Temuan & Evaluasi</h2>
-          <div className="mt-3 grid gap-4 md:grid-cols-2">
-            <div className="rounded-lg border border-[#E6DDD8] p-4">
-              <h3 className="text-xs font-semibold text-[#625655]">Temuan / Kendala Lapangan</h3>
-              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[#1B1314]">
-                {submission.findings || 'Tidak ada temuan khusus yang dicatat.'}
-              </p>
-            </div>
-            <div className="rounded-lg border border-[#E6DDD8] p-4">
-              <h3 className="text-xs font-semibold text-[#625655]">Masukan / Rekomendasi</h3>
-              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[#1B1314]">
-                {submission.recommendations || 'Tidak ada rekomendasi tambahan.'}
-              </p>
-            </div>
-          </div>
-          {submission.generalNotes && (
-            <div className="mt-4 rounded-lg border border-[#E6DDD8] p-4">
-              <h3 className="text-xs font-semibold text-[#625655]">Catatan Evaluasi Umum</h3>
-              <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-[#1B1314]">
-                {submission.generalNotes}
-              </p>
-            </div>
-          )}
-        </section>
-
-        {/* Documentation Attachments */}
-        <section className="mt-8">
-          <h2 className="text-base font-bold text-[#1B1314]">
-            4. Dokumentasi Pendukung ({submission.attachments.length})
+        {/* Foto Bersama Box */}
+        <section className="mt-5 border border-black p-3">
+          <h2
+            className="text-sm font-normal"
+            style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+          >
+            Foto Bersama :
           </h2>
-          {submission.attachments.length === 0 ? (
-            <p className="mt-2 text-sm text-[#625655]">
-              Tidak ada file atau foto dokumentasi yang dilampirkan.
-            </p>
+          {imageAtts.length === 0 ? (
+            <div className="h-20" />
           ) : (
-            <div className="mt-3 grid gap-4 sm:grid-cols-2">
-              {submission.attachments.map((att, idx) =>
-                att.mimeType.startsWith('image/') ? (
-                  <figure
-                    key={att.id ?? `${att.fileName}-${idx}`}
-                    className="overflow-hidden rounded-lg border border-[#E6DDD8] bg-[#FAF7F5]"
-                  >
+            <div
+              className={`mt-3 grid gap-4 ${
+                imageAtts.length === 1 ? 'grid-cols-1' : 'sm:grid-cols-2'
+              }`}
+            >
+              {imageAtts.map((att, idx) => (
+                <figure key={att.id ?? `${att.fileName}-${idx}`} className="text-center">
+                  <div className="flex items-center justify-center bg-white">
                     <img
                       src={att.dataBase64}
                       alt={att.caption || att.fileName}
-                      className="h-52 w-full object-cover"
+                      className="max-h-64 w-auto max-w-full object-contain"
                     />
-                    <figcaption className="border-t border-[#E6DDD8] bg-white px-3.5 py-2.5 text-xs">
-                      <p className="font-medium text-[#1B1314]">
-                        {att.caption || att.fileName}
-                      </p>
-                      <p className="mt-0.5 text-[#625655]">
-                        {att.fileName} · {formatBytes(att.fileSize)}
-                      </p>
-                    </figcaption>
-                  </figure>
-                ) : (
-                  <div
-                    key={att.id ?? `${att.fileName}-${idx}`}
-                    className="flex items-center justify-between gap-3 rounded-lg border border-[#E6DDD8] bg-white p-4"
-                  >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md bg-[#FEF2F2] text-[#B91C1C]">
-                        <FileText className="h-5 w-5" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-[#1B1314]">
-                          {att.caption || att.fileName}
-                        </p>
-                        <p className="truncate text-xs text-[#625655]">
-                          {att.fileName} · {formatBytes(att.fileSize)}
-                        </p>
-                      </div>
-                    </div>
-                    <a
-                      href={att.dataBase64}
-                      download={att.fileName}
-                      className="no-print shrink-0 rounded-md border border-[#E6DDD8] px-3 py-1.5 text-xs font-medium text-[#B91C1C] hover:bg-[#FEF2F2]"
-                    >
-                      Unduh
-                    </a>
                   </div>
-                ),
-              )}
+                  <figcaption className="mt-1.5 text-xs">
+                    {att.caption ? `${att.caption} (${att.fileName})` : att.fileName}
+                  </figcaption>
+                </figure>
+              ))}
             </div>
           )}
         </section>
 
-        {/* Signature Footer */}
-        <section className="mt-10 border-t border-[#E6DDD8] pt-8">
-          <div className="flex flex-col justify-between gap-8 sm:flex-row sm:items-end">
-            <div className="max-w-sm text-xs leading-relaxed text-[#625655]">
-              <p className="font-semibold text-[#1B1314]">Keabsahan Dokumen</p>
-              <p className="mt-1">
-                Laporan ini dibuat dan ditandatangani secara digital melalui sistem PantauRubrik. Seluruh skor dihitung otomatis dari rubrik yang berlaku pada saat pengisian.
-              </p>
+        {/* Non-image Attachments */}
+        {otherAtts.length > 0 && (
+          <section className="mt-4">
+            <h2
+              className="text-xs font-bold"
+              style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+            >
+              Lampiran Dokumen Pendukung:
+            </h2>
+            <div className="mt-2 space-y-2">
+              {otherAtts.map((att, idx) => (
+                <div
+                  key={att.id ?? `${att.fileName}-${idx}`}
+                  className="flex items-center justify-between gap-3 border border-black px-3 py-2 text-xs"
+                >
+                  <div className="flex min-w-0 items-center gap-2">
+                    <FileText className="h-4 w-4 shrink-0" />
+                    <span className="truncate">
+                      {att.fileName}
+                      {att.caption ? ` — ${att.caption}` : ''} ({formatBytes(att.fileSize)})
+                    </span>
+                  </div>
+                  <a
+                    href={att.dataBase64}
+                    download={att.fileName}
+                    className="no-print shrink-0 underline"
+                  >
+                    Unduh
+                  </a>
+                </div>
+              ))}
             </div>
-            <div className="w-full max-w-[260px] text-center sm:ml-auto">
-              <p className="text-xs text-[#625655]">
-                {formatDateId(submission.assessmentDate)}
-              </p>
-              <p className="mt-0.5 text-xs font-medium text-[#1B1314]">
-                Pengawas Kepanitiaan,
-              </p>
-              <div className="my-2 flex h-24 items-center justify-center">
-                {submission.signatureDataUrl ? (
-                  <img
-                    src={submission.signatureDataUrl}
-                    alt={`Tanda tangan ${submission.assessorName}`}
-                    className="max-h-24 max-w-full object-contain"
-                  />
-                ) : (
-                  <span className="text-xs text-[#8A7D7B]">Belum ditandatangani</span>
-                )}
-              </div>
-              <div className="border-t border-[#1B1314] pt-2">
-                <p className="text-sm font-bold text-[#1B1314]">{submission.assessorName}</p>
-                <p className="font-mono text-xs text-[#625655] tabular-nums">
-                  NIM. {submission.assessorNim}
-                </p>
-              </div>
+          </section>
+        )}
+
+        {/* Catatan Penting Box */}
+        <section className="mt-5 border border-black p-3">
+          <h2
+            className="text-sm font-normal"
+            style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+          >
+            Catatan Penting :
+          </h2>
+          {submission.generalNotes || submission.findings || submission.recommendations ? (
+            <div className="mt-2 space-y-2 whitespace-pre-wrap text-[13px] leading-relaxed">
+              {submission.generalNotes && <p>{submission.generalNotes}</p>}
+              {submission.findings && (
+                <div>
+                  <p className="font-bold">Temuan / Kendala:</p>
+                  <p>{submission.findings}</p>
+                </div>
+              )}
+              {submission.recommendations && (
+                <div>
+                  <p className="font-bold">Masukan / Rekomendasi:</p>
+                  <p>{submission.recommendations}</p>
+                </div>
+              )}
             </div>
-          </div>
+          ) : (
+            <div className="h-14" />
+          )}
         </section>
+
+        {/* Signature Block */}
+        <footer className="mt-8 flex justify-end">
+          <div className="w-64 text-center text-sm leading-snug">
+            <p>Tasikmalaya, {formatDateId(submission.assessmentDate)}</p>
+            <p className="mt-1">Pengawas Penanggung Jawab</p>
+            <div className="my-2 flex h-20 items-center justify-center">
+              {submission.signatureDataUrl ? (
+                <img
+                  src={submission.signatureDataUrl}
+                  alt={`Tanda tangan ${submission.assessorName}`}
+                  className="max-h-20 max-w-full object-contain"
+                />
+              ) : (
+                <span className="italic">Ttd</span>
+              )}
+            </div>
+            <p className="font-normal">{submission.assessorName || 'Nama Lengkap'}</p>
+            <p>{submission.assessorNim ? `NIM. ${submission.assessorNim}` : 'NIM'}</p>
+          </div>
+        </footer>
+
+        <p className="mt-6 text-[11px] text-neutral-500">
+          Kode Arsip: {submission.submissionCode}
+        </p>
       </article>
     </div>
   );
 }
+
+function FragmentRows({
+  comp,
+  showCompHeader,
+  totalCols,
+  scaleCols,
+  scores,
+  itemNotes,
+  nextNumber,
+}: {
+  comp: SubmissionDetail['rubricSnapshot']['components'][number];
+  showCompHeader: boolean;
+  totalCols: number;
+  scaleCols: number[] | null;
+  scores: Record<string, number>;
+  itemNotes: Record<string, string>;
+  nextNumber: () => number;
+}) {
+  return (
+    <>
+      {showCompHeader && (
+        <tr className="bg-neutral-100">
+          <td colSpan={totalCols} className="border border-black px-3 py-1.5 font-bold">
+            {comp.code}. {comp.title}
+            {comp.weight > 0 ? ` (Bobot ${formatScore(comp.weight)}%)` : ''}
+          </td>
+        </tr>
+      )}
+      {comp.items.map((item) => {
+        const num = nextNumber();
+        const score = getItemScoreValue(item, scores);
+        const rounded = score !== null ? Math.round(score) : null;
+        const note =
+          (item.id !== undefined ? itemNotes[String(item.id)] : undefined) ??
+          itemNotes[item.code] ??
+          '';
+        const showDecimalNote = scaleCols && score !== null && !Number.isInteger(score);
+
+        return (
+          <tr key={item.id ?? item.code}>
+            <td className="border border-black px-2 py-2 text-center align-top">{num}.</td>
+            <td className="whitespace-pre-line border border-black px-3 py-2 align-top leading-snug">
+              {item.indicator}
+            </td>
+            {scaleCols ? (
+              scaleCols.map((col) => (
+                <td
+                  key={col}
+                  className="border border-black px-1 py-2 text-center align-middle"
+                >
+                  {rounded === col && (
+                    <Check className="mx-auto h-4 w-4 stroke-[2.6]" aria-label={`Dipilih ${col}`} />
+                  )}
+                </td>
+              ))
+            ) : (
+              <td className="border border-black px-2 py-2 text-center align-top font-semibold tabular-nums">
+                {score !== null ? `${formatScore(score)} / ${formatScore(item.maxScore)}` : '-'}
+              </td>
+            )}
+            <td className="whitespace-pre-line border border-black px-3 py-2 align-top leading-snug">
+              {item.guidance || '-'}
+            </td>
+            <td className="whitespace-pre-line border border-black px-3 py-2 align-top leading-snug">
+              {showDecimalNote ? `Skor: ${formatScore(score)}\n` : ''}
+              {note}
+            </td>
+          </tr>
+        );
+      })}
+    </>
+  );
+}
+

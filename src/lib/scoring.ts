@@ -6,7 +6,7 @@ import {
   type RubricComponent,
   type RubricItem,
   type ScoringResult,
-} from './types.ts';
+} from './types';
 
 /**
  * Generates a consistent lookup key for an item score map.

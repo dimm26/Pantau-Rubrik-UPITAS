@@ -1,6 +1,6 @@
 import express from 'express';
 import { z } from 'zod';
-import { requireAuth, type AuthRequest } from './middleware/auth.ts';
+import { requireAuth, type AuthRequest } from './middleware/auth';
 import {
   createRubric,
   createSubmissionRecord,
@@ -14,8 +14,9 @@ import {
   listRubrics,
   listSubmissions,
   updateRubric,
-} from './db/queries.ts';
-import { validateRubricDraft } from './lib/scoring.ts';
+} from './db/queries';
+import { validateRubricDraft } from './lib/scoring';
+import { getDbConfigStatus } from './db/index';
 
 const ALLOWED_ATTACHMENT_MIMES = new Set([
   'image/jpeg',
@@ -127,11 +128,22 @@ apiApp.use(express.json({ limit: '16mb' }));
 
 // Health check (no DB probe on startup)
 apiApp.get('/api/health', (_req, res) => {
-  res.json({ ok: true });
+  const dbStatus = getDbConfigStatus();
+  res.json({
+    ok: true,
+    dbConfigured: dbStatus.ok,
+    dbMode: dbStatus.mode,
+    ...(dbStatus.issue ? { issue: dbStatus.issue } : {}),
+  });
 });
 
 // Public overview stats
 apiApp.get('/api/stats', async (_req, res) => {
+  const dbStatus = getDbConfigStatus();
+  if (!dbStatus.ok) {
+    res.status(503).json({ error: dbStatus.issue });
+    return;
+  }
   try {
     const stats = await getPublicStats();
     res.json(stats);
@@ -158,6 +170,11 @@ apiApp.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
 
 // Public read-only rubrics list (auto-seeds on first request if empty)
 apiApp.get('/api/rubrics', async (req, res) => {
+  const dbStatus = getDbConfigStatus();
+  if (!dbStatus.ok) {
+    res.status(503).json({ error: dbStatus.issue });
+    return;
+  }
   try {
     const includeInactive = req.query['all'] === '1';
     let rows = await listRubrics(includeInactive);

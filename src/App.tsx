@@ -106,7 +106,7 @@ export default function App() {
       const rubContentType = rubRes.headers.get('content-type') || '';
       if (!rubContentType.includes('application/json')) {
         throw new Error(
-          'Server API tidak ditemukan di host ini. Pastikan backend Express dan database PostgreSQL sudah aktif.',
+          `Server API tidak mengembalikan data JSON (HTTP ${rubRes.status}). Pastikan fungsi serverless /api/index.ts sudah ikut ter-deploy dan DATABASE_URL valid.`,
         );
       }
       const rubData = await rubRes.json();

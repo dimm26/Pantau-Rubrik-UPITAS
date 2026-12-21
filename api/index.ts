@@ -1,4 +1,3 @@
-import { apiApp } from '../src/apiApp.ts';
+import { apiApp } from '../src/apiApp';
 
-// Vercel Serverless Function entrypoint handling all /api/* requests.
 export default apiApp;

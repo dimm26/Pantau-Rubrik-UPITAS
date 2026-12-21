@@ -1,4 +1,4 @@
-import { DEFAULT_GRADE_THRESHOLDS, type RubricDraft } from '../lib/types.ts';
+import { DEFAULT_GRADE_THRESHOLDS, type RubricDraft } from '../lib/types';
 
 export const SEED_RUBRICS: RubricDraft[] = [
   {

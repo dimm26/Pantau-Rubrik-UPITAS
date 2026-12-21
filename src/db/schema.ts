@@ -9,7 +9,7 @@ import {
   text,
   timestamp,
 } from 'drizzle-orm/pg-core';
-import type { ComponentResult, GradeThreshold, Rubric } from '../lib/types.ts';
+import type { ComponentResult, GradeThreshold, Rubric } from '../lib/types';
 
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),

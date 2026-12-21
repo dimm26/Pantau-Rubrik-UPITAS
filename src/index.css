@@ -1,0 +1,73 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-sans: "DM Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-crimson: #B91C1C;
+  --color-crimson-deep: #8E1515;
+  --color-gold: #B8860B;
+  --color-gold-bright: #D4A017;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: #1B1314;
+    background-color: #FAF7F5;
+    color-scheme: light;
+  }
+
+  html.dark {
+    color: #F5F1EE;
+    background-color: #110D0E;
+    color-scheme: dark;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Attached geometric meander pattern background */
+.upi-pattern-layer {
+  background-image: url("/assets/aistudio/441352832224621761_4827f1b7.jpg");
+  background-repeat: repeat;
+  background-size: 320px auto;
+  opacity: 0.42;
+}
+
+html.dark .upi-pattern-layer {
+  filter: invert(1) sepia(0.25) hue-rotate(-10deg) saturate(0.7);
+  opacity: 0.085;
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+
+  body,
+  html,
+  html.dark {
+    background: #FFFFFF !important;
+    color: #1B1314 !important;
+    color-scheme: light !important;
+  }
+
+  .print-document {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+    background: #FFFFFF !important;
+    color: #1B1314 !important;
+  }
+}

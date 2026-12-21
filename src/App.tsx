@@ -103,6 +103,12 @@ export default function App() {
     setLoadError('');
     try {
       const rubRes = await fetch('/api/rubrics?all=1');
+      const rubContentType = rubRes.headers.get('content-type') || '';
+      if (!rubContentType.includes('application/json')) {
+        throw new Error(
+          'Server API tidak ditemukan di host ini. Pastikan backend Express dan database PostgreSQL sudah aktif.',
+        );
+      }
       const rubData = await rubRes.json();
       if (!rubRes.ok) {
         throw new Error(rubData.error || 'Gagal memuat daftar rubrik.');
@@ -114,7 +120,7 @@ export default function App() {
         return list.find((r) => r.id === prev.id) || list.find((r) => r.isActive) || list[0] || null;
       });
       const statRes = await fetch('/api/stats');
-      if (statRes.ok) {
+      if (statRes.ok && (statRes.headers.get('content-type') || '').includes('application/json')) {
         const sData = await statRes.json();
         setStats(sData);
       }
@@ -134,7 +140,9 @@ export default function App() {
   const syncProfile = useCallback(async (): Promise<AuthUserProfile | null> => {
     try {
       const res = await authFetch('/api/me');
-      if (!res.ok) return null;
+      if (!res.ok || !(res.headers.get('content-type') || '').includes('application/json')) {
+        return null;
+      }
       const data = await res.json();
       setUser(data.user);
       return data.user;
@@ -166,7 +174,12 @@ export default function App() {
       return profile;
     } catch (err) {
       const code = (err as { code?: string })?.code;
-      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+      if (code === 'auth/unauthorized-domain') {
+        showToast(
+          'Domain ini belum diizinkan di Firebase Authentication. Tambahkan domain ke Authorized domains di Firebase Console.',
+          'error',
+        );
+      } else if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
         showToast('Gagal masuk dengan akun Google. Silakan coba lagi.', 'error');
       }
       return null;

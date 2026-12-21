@@ -49,6 +49,11 @@ html.dark .upi-pattern-layer {
 }
 
 @media print {
+  @page {
+    size: A4 landscape;
+    margin: 10mm;
+  }
+
   .no-print {
     display: none !important;
   }

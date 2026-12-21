@@ -1,3 +1,3 @@
-import { apiApp } from '../src/apiApp';
+import { apiApp } from '../src/apiApp.js';
 
 export default apiApp;

@@ -1,5 +1,5 @@
 import { and, asc, desc, eq, ilike, or, sql } from 'drizzle-orm';
-import { db } from './index';
+import { db } from './index.js';
 import {
   rubricComponents,
   rubricItems,
@@ -7,12 +7,12 @@ import {
   submissionAttachments,
   submissions,
   users,
-} from './schema';
-import { SEED_RUBRICS } from './seedData';
+} from './schema.js';
+import { SEED_RUBRICS } from './seedData.js';
 import {
   buildSubmissionCode,
   calculateRubricScore,
-} from '../lib/scoring';
+} from '../lib/scoring.js';
 import type {
   AuthUserProfile,
   FormulaType,
@@ -23,7 +23,7 @@ import type {
   SubmissionAttachment,
   SubmissionDetail,
   SubmissionSummary,
-} from '../lib/types';
+} from '../lib/types.js';
 
 const ADMIN_EMAILS = new Set<string>([
   'dimaszakayev@gmail.com',

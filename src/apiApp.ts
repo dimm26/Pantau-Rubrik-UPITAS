@@ -1,6 +1,6 @@
 import express from 'express';
 import { z } from 'zod';
-import { requireAuth, type AuthRequest } from './middleware/auth';
+import { requireAuth, type AuthRequest } from './middleware/auth.js';
 import {
   createRubric,
   createSubmissionRecord,
@@ -14,9 +14,9 @@ import {
   listRubrics,
   listSubmissions,
   updateRubric,
-} from './db/queries';
-import { validateRubricDraft } from './lib/scoring';
-import { getDbConfigStatus } from './db/index';
+} from './db/queries.js';
+import { validateRubricDraft } from './lib/scoring.js';
+import { getDbConfigStatus } from './db/index.js';
 
 const ALLOWED_ATTACHMENT_MIMES = new Set([
   'image/jpeg',

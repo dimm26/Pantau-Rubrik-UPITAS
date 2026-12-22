@@ -1,17 +1,24 @@
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { motion } from 'motion/react';
 import {
+  AlertCircle,
   ArrowLeft,
   Copy,
   Loader2,
+  Lock,
+  LogIn,
   Pencil,
   Plus,
   Save,
+  Search,
   Trash2,
-  AlertCircle,
-  Lock,
-  LogIn,
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
+import {
+  CORE_EVENT_ORDER,
+  getPositionMonogram,
+  groupRubricsByEvent,
+} from '../lib/events.ts';
 import {
   calculateRubricScore,
   formatScore,
@@ -32,10 +39,30 @@ import {
 
 interface RubricBuilderProps {
   rubrics: Rubric[];
+  initialEventName?: string | null;
   user: AuthUserProfile | null;
   onSignIn: () => Promise<void>;
   onRubricsChanged: () => Promise<void>;
   onFillRubric: (rubric: Rubric) => void;
+}
+
+const HMPGSD_DEFAULT_TIERS = [
+  { letter: 'A', label: 'Sangat Baik', minScore: 80, tone: 'emerald' as GradeTone },
+  { letter: 'B', label: 'Baik', minScore: 70, tone: 'sky' as GradeTone },
+  { letter: 'C', label: 'Cukup', minScore: 60, tone: 'amber' as GradeTone },
+  { letter: 'D', label: 'Kurang', minScore: 50, tone: 'rose' as GradeTone },
+  { letter: 'E', label: 'Sangat Kurang', minScore: 0, tone: 'rose' as GradeTone },
+];
+
+function makeEventPrefix(eventName: string): string {
+  const cleaned = eventName
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, '')
+    .trim();
+  if (!cleaned) return 'RUB';
+  if (cleaned.includes('OPEN RECRUITMENT') || cleaned.includes('OPREC')) return 'OPREC';
+  const firstWord = cleaned.split(/\s+/)[0] || 'RUB';
+  return firstWord.slice(0, 6);
 }
 
 function makeEmptyItem(compIndex: number, itemIndex: number): RubricItem {
@@ -45,7 +72,7 @@ function makeEmptyItem(compIndex: number, itemIndex: number): RubricItem {
     indicator: '',
     guidance: '',
     inputType: 'scale_1_4',
-    minScore: 0,
+    minScore: 1,
     maxScore: 4,
     weight: 1,
     isRequired: true,
@@ -57,7 +84,7 @@ function makeEmptyComponent(index: number): RubricComponent {
   return {
     clientKey: `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     code: `K${index + 1}`,
-    title: '',
+    title: 'Indikator Penilaian',
     description: '',
     weight: index === 0 ? 100 : 0,
     sortOrder: index,
@@ -65,18 +92,22 @@ function makeEmptyComponent(index: number): RubricComponent {
   };
 }
 
-function makeEmptyDraft(nextIndex: number): RubricDraft {
-  const letter = String.fromCharCode(65 + (nextIndex % 26));
+function makeEmptyDraft(nextIndex: number, presetEventName?: string): RubricDraft {
+  const category = presetEventName?.trim() || '';
+  const prefix = category ? makeEventPrefix(category) : 'KEG';
+  const suffix = String(nextIndex + 1).padStart(2, '0');
   return {
-    code: `RUB-${letter}`,
+    code: `${prefix}-${suffix}`,
     title: '',
     description: '',
-    category: 'Pelaksanaan Acara',
-    formulaType: 'weighted_component',
+    category,
+    formulaType: 'sum_max',
     customFormula: '',
     scaleMax: 100,
     passingScore: 70,
-    gradeThresholds: DEFAULT_GRADE_THRESHOLDS.map((t) => ({ ...t })),
+    gradeThresholds: HMPGSD_DEFAULT_TIERS.length
+      ? HMPGSD_DEFAULT_TIERS.map((t) => ({ ...t }))
+      : DEFAULT_GRADE_THRESHOLDS.map((t) => ({ ...t })),
     isActive: true,
     components: [makeEmptyComponent(0)],
   };
@@ -105,8 +136,15 @@ function rubricToDraft(r: Rubric, duplicate = false): RubricDraft {
   };
 }
 
+const INPUT_CLASS =
+  'w-full rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 text-sm text-[#15424E] placeholder:text-[#7FA2AD] transition-colors focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:placeholder:text-[#6B909B]';
+
+const LABEL_CLASS =
+  'mb-1.5 block text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]';
+
 export function RubricBuilder({
   rubrics,
+  initialEventName,
   user,
   onSignIn,
   onRubricsChanged,
@@ -119,14 +157,52 @@ export function RubricBuilder({
   const [notice, setNotice] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [deletingId, setDeletingId] = useState<number | null>(null);
+  const [search, setSearch] = useState('');
+  const [eventFilter, setEventFilter] = useState<string>(initialEventName || 'semua');
 
   const isAdmin = user?.role === 'admin';
 
-  const startCreate = () => {
+  useEffect(() => {
+    if (initialEventName) {
+      setEventFilter(initialEventName);
+    }
+  }, [initialEventName]);
+
+  const allGroups = useMemo(() => groupRubricsByEvent(rubrics), [rubrics]);
+  const eventSuggestions = useMemo(() => {
+    const seen = new Set<string>(CORE_EVENT_ORDER);
+    for (const g of allGroups) {
+      if (g.name.trim()) seen.add(g.name.trim());
+    }
+    return [...seen];
+  }, [allGroups]);
+
+  const filteredGroups = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return allGroups
+      .filter((g) => eventFilter === 'semua' || g.name === eventFilter)
+      .map((g) => {
+        if (!q) return g;
+        const matchesEvent =
+          g.name.toLowerCase().includes(q) || g.displayName.toLowerCase().includes(q);
+        const matchingRubrics = matchesEvent
+          ? g.rubrics
+          : g.rubrics.filter(
+              (r) =>
+                r.title.toLowerCase().includes(q) ||
+                r.code.toLowerCase().includes(q) ||
+                r.description.toLowerCase().includes(q),
+            );
+        return { ...g, rubrics: matchingRubrics };
+      })
+      .filter((g) => g.rubrics.length > 0);
+  }, [allGroups, eventFilter, search]);
+
+  const startCreate = (presetEventName?: string) => {
     setError('');
     setNotice('');
     setEditingId(null);
-    setDraft(makeEmptyDraft(rubrics.length));
+    setDraft(makeEmptyDraft(rubrics.length, presetEventName));
   };
 
   const startEdit = (r: Rubric) => {
@@ -179,6 +255,7 @@ export function RubricBuilder({
     try {
       const payload = {
         ...draft,
+        category: draft.category.trim() || 'Lainnya',
         components: draft.components.map((c, ci) => ({
           code: c.code.trim() || `K${ci + 1}`,
           title: c.title.trim(),
@@ -211,12 +288,13 @@ export function RubricBuilder({
       }
 
       await onRubricsChanged();
+      setEventFilter(payload.category);
       setDraft(null);
       setEditingId(null);
       setNotice(
         editingId
           ? 'Rubrik berhasil diperbarui. Arsip laporan lama tetap aman dengan snapshot sebelumnya.'
-          : 'Rubrik baru berhasil ditambahkan dan siap diisi.',
+          : 'Rubrik baru berhasil ditambahkan dan langsung muncul pada pilihan kegiatan.',
       );
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal menyimpan rubrik.');
@@ -227,39 +305,41 @@ export function RubricBuilder({
 
   if (!user) {
     return (
-      <div className="mx-auto max-w-xl rounded-xl border border-[#E6DDD8] bg-white px-6 py-12 text-center dark:border-[#31262A] dark:bg-[#1A1416]">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#2D1416] dark:text-[#F87171]">
+      <div className="mx-auto max-w-xl rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#D87EA7] text-white shadow-sm">
           <Lock className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-[#1B1314] dark:text-[#F5F1EE]">
+        <h1 className="mt-4 font-serif-display text-2xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
           Masuk untuk Mengelola Rubrik
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
-          Pengelola dapat menambah, mengedit, mengatur rumus perhitungan, dan menghapus rubrik langsung dari halaman ini.
+        <p className="mt-2 text-sm leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
+          Pengelola HMPGSD XIII dapat menambahkan jenis kegiatan baru, menambah jabatan panitia, mengatur indikator, dan menyesuaikan rumus penilaian.
         </p>
-        <button
+        <motion.button
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.96 }}
           type="button"
           onClick={() => void onSignIn()}
-          className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#B91C1C] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#8E1515] dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]"
+          className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390]"
         >
           <LogIn className="h-4 w-4" />
           Masuk dengan Google
-        </button>
+        </motion.button>
       </div>
     );
   }
 
   if (!isAdmin) {
     return (
-      <div className="mx-auto max-w-xl rounded-xl border border-[#E6DDD8] bg-white px-6 py-12 text-center dark:border-[#31262A] dark:bg-[#1A1416]">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FBF6E9] text-[#B8860B] dark:bg-[#2B2214] dark:text-[#E5B53B]">
+      <div className="mx-auto max-w-xl rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#63BAC9] text-white shadow-sm">
           <Lock className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-[#1B1314] dark:text-[#F5F1EE]">
+        <h1 className="mt-4 font-serif-display text-2xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
           Akses Khusus Pengelola
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
-          Akun Anda terdaftar dengan peran <strong>Pengawas</strong>. Anda tetap dapat mengisi seluruh rubrik aktif, mengunggah bukti dokumentasi, menandatangani laporan, dan mengunduh PDF.
+        <p className="mt-2 text-sm leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
+          Akun Anda terdaftar dengan peran <strong>Pengawas</strong>. Anda tetap dapat memilih seluruh jenis kegiatan dan jabatan panitia, mengisi nilai, menandatangani laporan, serta mengunduh PDF.
         </p>
       </div>
     );
@@ -273,33 +353,33 @@ export function RubricBuilder({
       0,
     );
 
-    // Quick sample simulation (all items scored at 75% of max)
     const sampleScores: Record<string, number> = {};
     draft.components.forEach((c) => {
       c.items.forEach((item) => {
-        sampleScores[item.code] = Math.round((item.maxScore * 0.75) * 100) / 100;
+        sampleScores[item.code] = Math.round(item.maxScore * 0.75 * 100) / 100;
       });
     });
     const simResult = calculateRubricScore(draft, sampleScores);
 
     return (
-      <form onSubmit={handleSave} className="space-y-6 pb-12">
+      <form onSubmit={handleSave} className="space-y-6 pb-8">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <button
+            <motion.button
+              whileHover={{ x: -2 }}
               type="button"
               onClick={() => {
                 setDraft(null);
                 setEditingId(null);
                 setError('');
               }}
-              className="mb-2 inline-flex items-center gap-1.5 text-sm font-medium text-[#625655] dark:text-[#B6A9A6] hover:text-[#1B1314]"
+              className="mb-2 inline-flex items-center gap-1.5 text-sm font-medium text-[#4C717B] transition-colors hover:text-[#15424E] dark:text-[#9FC2CC] dark:hover:text-white"
             >
               <ArrowLeft className="h-4 w-4" />
               Kembali ke Daftar Rubrik
-            </button>
-            <h1 className="text-2xl font-bold tracking-tight text-[#1B1314] dark:text-[#F5F1EE]">
-              {editingId ? 'Edit Rubrik Pengawasan' : 'Tambah Rubrik Pengawasan Baru'}
+            </motion.button>
+            <h1 className="font-serif-display text-2xl font-bold tracking-tight text-[#15424E] dark:text-[#EAF6F8] sm:text-3xl">
+              {editingId ? 'Edit Rubrik Jabatan' : 'Tambah Rubrik / Jabatan Baru'}
             </h1>
           </div>
           <div className="flex items-center gap-2">
@@ -310,14 +390,15 @@ export function RubricBuilder({
                 setEditingId(null);
                 setError('');
               }}
-              className="min-h-[40px] rounded-lg border border-[#E6DDD8] bg-white px-4 py-2 text-sm font-medium text-[#1B1314] hover:bg-[#FAF7F5]"
+              className="min-h-[40px] rounded-xl border border-[#CCE5EB] bg-white px-4 py-2 text-sm font-medium text-[#15424E] transition-colors hover:bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#18333D]"
             >
               Batal
             </button>
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="submit"
               disabled={saving}
-              className="inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[#B91C1C] px-5 py-2 text-sm font-semibold text-white hover:bg-[#8E1515] disabled:opacity-60"
+              className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] disabled:opacity-60"
             >
               {saving ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -325,14 +406,14 @@ export function RubricBuilder({
                 <Save className="h-4 w-4" />
               )}
               {saving ? 'Menyimpan...' : 'Simpan Rubrik'}
-            </button>
+            </motion.button>
           </div>
         </div>
 
         {error && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#B91C1C]"
+            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200"
           >
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
             <span>{error}</span>
@@ -340,11 +421,13 @@ export function RubricBuilder({
         )}
 
         {/* Section 1: Basic Info */}
-        <section className="rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416] sm:p-6">
-          <h2 className="text-base font-bold text-[#1B1314] dark:text-[#F5F1EE]">Informasi Dasar Rubrik</h2>
+        <section className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] p-5 dark:border-[#274B58] dark:bg-[#18333D] sm:p-6">
+          <h2 className="text-base font-bold text-[#15424E] dark:text-[#EAF6F8]">
+            Informasi Kegiatan & Jabatan
+          </h2>
           <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
-              <label htmlFor="rb-code" className="mb-1.5 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
+              <label htmlFor="rb-code" className={LABEL_CLASS}>
                 Kode Rubrik *
               </label>
               <input
@@ -352,38 +435,44 @@ export function RubricBuilder({
                 type="text"
                 value={draft.code}
                 onChange={(e) => setDraft({ ...draft, code: e.target.value })}
-                placeholder="RUB-D"
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 font-mono text-sm text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] focus:border-[#B91C1C] focus:outline-none"
+                placeholder="MABIM-HUMAS"
+                className={`${INPUT_CLASS} font-mono`}
               />
             </div>
+            <div>
+              <label htmlFor="rb-cat" className={LABEL_CLASS}>
+                Jenis Kegiatan / Rubrik *
+              </label>
+              <input
+                id="rb-cat"
+                type="text"
+                list="hmpgsd-event-options"
+                value={draft.category}
+                onChange={(e) => setDraft({ ...draft, category: e.target.value })}
+                placeholder="Mis. Open Recruitment x Open House"
+                className={INPUT_CLASS}
+              />
+              <datalist id="hmpgsd-event-options">
+                {eventSuggestions.map((ev) => (
+                  <option key={ev} value={ev} />
+                ))}
+              </datalist>
+            </div>
             <div className="sm:col-span-2">
-              <label htmlFor="rb-title" className="mb-1.5 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
-                Nama Rubrik *
+              <label htmlFor="rb-title" className={LABEL_CLASS}>
+                Jabatan / Posisi Panitia *
               </label>
               <input
                 id="rb-title"
                 type="text"
                 value={draft.title}
                 onChange={(e) => setDraft({ ...draft, title: e.target.value })}
-                placeholder="Rubrik Pengawasan Kepanitiaan D — ..."
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 text-sm text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] focus:border-[#B91C1C] focus:outline-none"
-              />
-            </div>
-            <div>
-              <label htmlFor="rb-cat" className="mb-1.5 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
-                Kategori
-              </label>
-              <input
-                id="rb-cat"
-                type="text"
-                value={draft.category}
-                onChange={(e) => setDraft({ ...draft, category: e.target.value })}
-                placeholder="Pelaksanaan Acara"
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 text-sm text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] focus:border-[#B91C1C] focus:outline-none"
+                placeholder="Mis. Ketua Pelaksana, Divisi Humas"
+                className={INPUT_CLASS}
               />
             </div>
             <div className="sm:col-span-2 lg:col-span-4">
-              <label htmlFor="rb-desc" className="mb-1.5 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
+              <label htmlFor="rb-desc" className={LABEL_CLASS}>
                 Deskripsi Singkat
               </label>
               <textarea
@@ -391,8 +480,8 @@ export function RubricBuilder({
                 rows={2}
                 value={draft.description}
                 onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-                placeholder="Jelaskan fokus penilaian rubrik ini..."
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 text-sm text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] focus:border-[#B91C1C] focus:outline-none"
+                placeholder="Jelaskan fokus pengawasan jabatan atau divisi ini..."
+                className={INPUT_CLASS}
               />
             </div>
           </div>
@@ -403,34 +492,38 @@ export function RubricBuilder({
               type="checkbox"
               checked={draft.isActive}
               onChange={(e) => setDraft({ ...draft, isActive: e.target.checked })}
-              className="h-4 w-4 rounded border-[#E6DDD8] text-[#B91C1C] focus:ring-[#B91C1C]"
+              className="h-4 w-4 rounded border-[#CCE5EB] accent-[#D87EA7]"
             />
-            <label htmlFor="rb-active" className="text-sm text-[#1B1314]">
-              Tampilkan rubrik ini agar dapat diisi oleh pengawas
+            <label htmlFor="rb-active" className="text-sm text-[#15424E] dark:text-[#EAF6F8]">
+              Tampilkan rubrik ini agar dapat dipilih dan diisi oleh pengawas
             </label>
           </div>
         </section>
 
         {/* Section 2: Formula & Grade Rules */}
-        <section className="rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416] sm:p-6">
+        <section className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] p-5 dark:border-[#274B58] dark:bg-[#18333D] sm:p-6">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-[#1B1314] dark:text-[#F5F1EE]">Rumus Perhitungan Nilai</h2>
-              <p className="mt-0.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
-                Sesuaikan metode hitung agar cocok dengan ketentuan file rubrik resmi Anda.
+              <h2 className="text-base font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                Rumus Perhitungan Nilai
+              </h2>
+              <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                Default HMPGSD menggunakan jumlah skor dibagi skor maksimal dikali 100.
               </p>
             </div>
-            <div className="rounded-lg bg-[#FAF7F5] px-3 py-1.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
+            <div className="rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs text-[#4C717B] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
               Simulasi (semua butir 75%):{' '}
-              <strong className="font-mono text-[#B91C1C] tabular-nums">
-                {simResult.formulaError ? 'Rumus belum valid' : `${formatScore(simResult.finalScore)} (${simResult.gradeLetter})`}
+              <strong className="font-mono text-[#B84F80] tabular-nums dark:text-[#EC9BC1]">
+                {simResult.formulaError
+                  ? 'Rumus belum valid'
+                  : `${formatScore(simResult.finalScore)} (${simResult.gradeLetter})`}
               </strong>
             </div>
           </div>
 
           <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="sm:col-span-2">
-              <label htmlFor="rb-formula" className="mb-1.5 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
+              <label htmlFor="rb-formula" className={LABEL_CLASS}>
                 Metode Perhitungan
               </label>
               <select
@@ -439,7 +532,7 @@ export function RubricBuilder({
                 onChange={(e) =>
                   setDraft({ ...draft, formulaType: e.target.value as FormulaType })
                 }
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 text-sm text-[#1B1314] focus:border-[#B91C1C] focus:outline-none"
+                className={INPUT_CLASS}
               >
                 {Object.entries(FORMULA_LABELS).map(([key, info]) => (
                   <option key={key} value={key}>
@@ -447,12 +540,12 @@ export function RubricBuilder({
                   </option>
                 ))}
               </select>
-              <p className="mt-1.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
+              <p className="mt-1.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                 {FORMULA_LABELS[draft.formulaType].description}
               </p>
             </div>
             <div>
-              <label htmlFor="rb-scale" className="mb-1.5 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
+              <label htmlFor="rb-scale" className={LABEL_CLASS}>
                 Skala Nilai Akhir
               </label>
               <input
@@ -462,11 +555,11 @@ export function RubricBuilder({
                 max={1000}
                 value={draft.scaleMax}
                 onChange={(e) => setDraft({ ...draft, scaleMax: Number(e.target.value) || 100 })}
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 font-mono text-sm text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] tabular-nums focus:border-[#B91C1C] focus:outline-none"
+                className={`${INPUT_CLASS} font-mono tabular-nums`}
               />
             </div>
             <div>
-              <label htmlFor="rb-pass" className="mb-1.5 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
+              <label htmlFor="rb-pass" className={LABEL_CLASS}>
                 Batas Lulus / Standar
               </label>
               <input
@@ -476,17 +569,14 @@ export function RubricBuilder({
                 max={draft.scaleMax}
                 value={draft.passingScore}
                 onChange={(e) => setDraft({ ...draft, passingScore: Number(e.target.value) || 0 })}
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 font-mono text-sm text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] tabular-nums focus:border-[#B91C1C] focus:outline-none"
+                className={`${INPUT_CLASS} font-mono tabular-nums`}
               />
             </div>
           </div>
 
           {draft.formulaType === 'custom_expression' && (
-            <div className="mt-4 rounded-lg border border-[#E6DDD8] bg-[#FAF7F5] p-4">
-              <label
-                htmlFor="rb-custom-expr"
-                className="mb-1.5 block text-xs font-semibold text-[#1B1314]"
-              >
+            <div className="mt-4 rounded-xl border border-[#CCE5EB] bg-white p-4 dark:border-[#274B58] dark:bg-[#0F2026]">
+              <label htmlFor="rb-custom-expr" className={LABEL_CLASS}>
                 Ekspresi Rumus Kustom
               </label>
               <input
@@ -495,9 +585,9 @@ export function RubricBuilder({
                 value={draft.customFormula}
                 onChange={(e) => setDraft({ ...draft, customFormula: e.target.value })}
                 placeholder="Contoh: (k1 * 0.4) + (k2 * 0.6)"
-                className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 font-mono text-sm text-[#1B1314] focus:border-[#B91C1C] focus:outline-none"
+                className={`${INPUT_CLASS} font-mono`}
               />
-              <p className="mt-2 text-xs text-[#625655] dark:text-[#B6A9A6]">
+              <p className="mt-2 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                 Variabel tersedia: <code className="font-mono">total_skor</code>,{' '}
                 <code className="font-mono">skor_maksimal</code>,{' '}
                 <code className="font-mono">rata_rata</code>,{' '}
@@ -505,7 +595,7 @@ export function RubricBuilder({
                 {draft.components.map((c) => c.code.toLowerCase()).join(', ') || 'k1'}).
               </p>
               {simResult.formulaError && (
-                <p className="mt-1.5 text-xs font-medium text-[#B91C1C]">
+                <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-300">
                   {simResult.formulaError}
                 </p>
               )}
@@ -513,9 +603,11 @@ export function RubricBuilder({
           )}
 
           {/* Grade Thresholds */}
-          <div className="mt-5 border-t border-[#E6DDD8] dark:border-[#31262A] pt-4">
+          <div className="mt-5 border-t border-[#CCE5EB] pt-4 dark:border-[#274B58]">
             <div className="mb-2 flex items-center justify-between">
-              <p className="text-xs font-semibold text-[#625655] dark:text-[#B6A9A6]">Ketentuan Predikat Nilai</p>
+              <p className="text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
+                Ketentuan Predikat Nilai
+              </p>
               <button
                 type="button"
                 onClick={() =>
@@ -527,16 +619,16 @@ export function RubricBuilder({
                     ],
                   })
                 }
-                className="text-xs font-medium text-[#B91C1C] dark:text-[#E5B53B] hover:underline"
+                className="text-xs font-semibold text-[#B84F80] hover:underline dark:text-[#EC9BC1]"
               >
                 + Tambah Predikat
               </button>
             </div>
-            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-5">
               {draft.gradeThresholds.map((tier, idx) => (
                 <div
                   key={idx}
-                  className="flex flex-col gap-2 rounded-lg border border-[#E6DDD8] p-3"
+                  className="flex flex-col gap-2 rounded-xl border border-[#CCE5EB] bg-white p-3 dark:border-[#274B58] dark:bg-[#0F2026]"
                 >
                   <div className="flex items-center gap-2">
                     <input
@@ -548,7 +640,7 @@ export function RubricBuilder({
                         setDraft({ ...draft, gradeThresholds: next });
                       }}
                       aria-label={`Huruf predikat ${idx + 1}`}
-                      className="w-12 rounded border border-[#E6DDD8] px-2 py-1 text-center font-mono text-xs font-bold"
+                      className="w-11 rounded-lg border border-[#CCE5EB] bg-white px-2 py-1 text-center font-mono text-xs font-bold text-[#15424E] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8]"
                     />
                     <input
                       type="text"
@@ -559,11 +651,11 @@ export function RubricBuilder({
                         setDraft({ ...draft, gradeThresholds: next });
                       }}
                       aria-label={`Label predikat ${idx + 1}`}
-                      className="min-w-0 flex-1 rounded border border-[#E6DDD8] px-2 py-1 text-xs"
+                      className="min-w-0 flex-1 rounded-lg border border-[#CCE5EB] bg-white px-2 py-1 text-xs text-[#15424E] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8]"
                     />
                   </div>
-                  <div className="flex items-center justify-between gap-2 text-xs">
-                    <span className="text-[#625655] dark:text-[#B6A9A6]">Min ≥</span>
+                  <div className="flex items-center justify-between gap-1.5 text-xs">
+                    <span className="text-[#4C717B] dark:text-[#9FC2CC]">Min ≥</span>
                     <input
                       type="number"
                       value={tier.minScore}
@@ -573,7 +665,7 @@ export function RubricBuilder({
                         setDraft({ ...draft, gradeThresholds: next });
                       }}
                       aria-label={`Skor minimal predikat ${idx + 1}`}
-                      className="w-16 rounded border border-[#E6DDD8] px-2 py-1 text-right font-mono text-xs tabular-nums"
+                      className="w-14 rounded-lg border border-[#CCE5EB] bg-white px-1.5 py-1 text-right font-mono text-xs text-[#15424E] tabular-nums dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8]"
                     />
                     <select
                       value={tier.tone}
@@ -583,7 +675,7 @@ export function RubricBuilder({
                         setDraft({ ...draft, gradeThresholds: next });
                       }}
                       aria-label={`Warna label predikat ${idx + 1}`}
-                      className="rounded border border-[#E6DDD8] px-1.5 py-1 text-[11px]"
+                      className="rounded-lg border border-[#CCE5EB] bg-white px-1 py-1 text-[11px] text-[#15424E] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8]"
                     >
                       <option value="emerald">Hijau</option>
                       <option value="sky">Biru</option>
@@ -600,7 +692,7 @@ export function RubricBuilder({
                             gradeThresholds: draft.gradeThresholds.filter((_, i) => i !== idx),
                           })
                         }
-                        className="text-[#B91C1C]"
+                        className="text-rose-600 hover:text-rose-800 dark:text-rose-400"
                       >
                         <Trash2 className="h-3.5 w-3.5" />
                       </button>
@@ -616,18 +708,18 @@ export function RubricBuilder({
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h2 className="text-base font-bold text-[#1B1314] dark:text-[#F5F1EE]">
+              <h2 className="text-base font-bold text-[#15424E] dark:text-[#EAF6F8]">
                 Komponen & Butir Indikator Penilaian
               </h2>
-              <p className="text-xs text-[#625655] dark:text-[#B6A9A6]">
+              <p className="text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                 {draft.formulaType === 'weighted_component' && (
                   <>
                     Total bobot komponen saat ini:{' '}
                     <strong
                       className={`font-mono tabular-nums ${
                         Math.abs(totalCompWeight - 100) < 0.01
-                          ? 'text-[#0F766E]'
-                          : 'text-[#B45309]'
+                          ? 'text-teal-700 dark:text-teal-300'
+                          : 'text-amber-700 dark:text-amber-300'
                       }`}
                     >
                       {formatScore(totalCompWeight)}%
@@ -638,14 +730,18 @@ export function RubricBuilder({
                 {draft.formulaType === 'weighted_item' && (
                   <>
                     Total bobot seluruh butir:{' '}
-                    <strong className="font-mono text-[#B91C1C] tabular-nums">
+                    <strong className="font-mono text-[#B84F80] tabular-nums dark:text-[#EC9BC1]">
                       {formatScore(totalItemWeight)}
                     </strong>
                   </>
                 )}
+                {draft.formulaType === 'sum_max' && (
+                  <>Setiap butir dinilai sesuai rentang skornya lalu diakumulasi otomatis ke skala {formatScore(draft.scaleMax)}.</>
+                )}
               </p>
             </div>
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={() =>
                 setDraft({
@@ -656,22 +752,23 @@ export function RubricBuilder({
                   ],
                 })
               }
-              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#B91C1C] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEF2F2]"
+              className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-[#63BAC9] bg-white px-3.5 py-1.5 text-xs font-semibold text-[#15424E] transition-colors hover:bg-[#EFF9FB] dark:border-[#63BAC9]/60 dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#18333D]"
             >
-              <Plus className="h-4 w-4" />
+              <Plus className="h-4 w-4 text-[#287D8D] dark:text-[#7CD0DE]" />
               Tambah Komponen
-            </button>
+            </motion.button>
           </div>
 
           {draft.components.map((comp, cIdx) => (
             <div
               key={comp.clientKey ?? comp.id ?? cIdx}
-              className="rounded-xl border border-[#E6DDD8] bg-white dark:border-[#31262A] dark:bg-[#1A1416]"
+              className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-white dark:border-[#274B58] dark:bg-[#132830]"
             >
+              <div className="h-1 w-full bg-[#63BAC9]" aria-hidden="true" />
               {/* Component Header */}
-              <div className="grid gap-3 border-b border-[#E6DDD8] bg-[#FAF7F5] p-4 dark:border-[#31262A] dark:bg-[#140F11] sm:grid-cols-12 sm:items-end">
+              <div className="grid gap-3 border-b border-[#CCE5EB] bg-[#EFF9FB] p-4 dark:border-[#274B58] dark:bg-[#18333D] sm:grid-cols-12 sm:items-end">
                 <div className="sm:col-span-2">
-                  <label className="mb-1 block text-[11px] font-medium text-[#625655] dark:text-[#B6A9A6]">
+                  <label className="mb-1 block text-[11px] font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
                     Kode
                   </label>
                   <input
@@ -682,11 +779,11 @@ export function RubricBuilder({
                       next[cIdx] = { ...comp, code: e.target.value };
                       setDraft({ ...draft, components: next });
                     }}
-                    className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] font-mono text-sm"
+                    className={`${INPUT_CLASS} py-1.5 font-mono text-xs`}
                   />
                 </div>
                 <div className="sm:col-span-5">
-                  <label className="mb-1 block text-[11px] font-medium text-[#625655] dark:text-[#B6A9A6]">
+                  <label className="mb-1 block text-[11px] font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
                     Nama Komponen *
                   </label>
                   <input
@@ -697,12 +794,12 @@ export function RubricBuilder({
                       next[cIdx] = { ...comp, title: e.target.value };
                       setDraft({ ...draft, components: next });
                     }}
-                    placeholder="Contoh: Persiapan & Perencanaan"
-                    className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] text-sm font-medium"
+                    placeholder="Contoh: Persiapan & Koordinasi"
+                    className={`${INPUT_CLASS} py-1.5 text-sm font-medium`}
                   />
                 </div>
                 <div className="sm:col-span-3">
-                  <label className="mb-1 block text-[11px] font-medium text-[#625655] dark:text-[#B6A9A6]">
+                  <label className="mb-1 block text-[11px] font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
                     Bobot Komponen (%)
                   </label>
                   <input
@@ -716,7 +813,7 @@ export function RubricBuilder({
                       next[cIdx] = { ...comp, weight: Number(e.target.value) || 0 };
                       setDraft({ ...draft, components: next });
                     }}
-                    className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] font-mono text-sm tabular-nums"
+                    className={`${INPUT_CLASS} py-1.5 font-mono text-xs tabular-nums`}
                   />
                 </div>
                 <div className="flex justify-end sm:col-span-2">
@@ -729,7 +826,7 @@ export function RubricBuilder({
                         components: draft.components.filter((_, i) => i !== cIdx),
                       })
                     }
-                    className="inline-flex min-h-[34px] items-center gap-1 rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1 text-xs font-medium text-[#B91C1C] hover:bg-red-50 disabled:opacity-40"
+                    className="inline-flex min-h-[34px] items-center gap-1 rounded-xl border border-[#CCE5EB] bg-white px-2.5 py-1 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-40 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-rose-300 dark:hover:bg-rose-950/40"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Hapus
@@ -745,18 +842,20 @@ export function RubricBuilder({
                       setDraft({ ...draft, components: next });
                     }}
                     placeholder="Deskripsi singkat komponen (opsional)"
-                    className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] text-xs text-[#625655] dark:text-[#B6A9A6]"
+                    className={`${INPUT_CLASS} py-1.5 text-xs`}
                   />
                 </div>
               </div>
 
               {/* Items List */}
-              <div className="divide-y divide-[#EFE7E3] dark:divide-[#2A2023]">
+              <div className="divide-y divide-[#D9ECF0] dark:divide-[#23434E]">
                 {comp.items.map((item, iIdx) => (
                   <div key={item.clientKey ?? item.id ?? iIdx} className="space-y-3 p-4">
                     <div className="grid gap-3 sm:grid-cols-12">
                       <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[11px] text-[#625655] dark:text-[#B6A9A6]">Kode Butir</label>
+                        <label className="mb-1 block text-[11px] font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+                          Kode Butir
+                        </label>
                         <input
                           type="text"
                           value={item.code}
@@ -767,11 +866,11 @@ export function RubricBuilder({
                             nextComps[cIdx] = { ...comp, items: nextItems };
                             setDraft({ ...draft, components: nextComps });
                           }}
-                          className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] font-mono text-xs"
+                          className={`${INPUT_CLASS} py-1.5 font-mono text-xs`}
                         />
                       </div>
                       <div className="sm:col-span-8">
-                        <label className="mb-1 block text-[11px] text-[#625655] dark:text-[#B6A9A6]">
+                        <label className="mb-1 block text-[11px] font-medium text-[#4C717B] dark:text-[#9FC2CC]">
                           Indikator / Butir Penilaian *
                         </label>
                         <input
@@ -785,7 +884,7 @@ export function RubricBuilder({
                             setDraft({ ...draft, components: nextComps });
                           }}
                           placeholder="Tuliskan indikator yang diamati pengawas..."
-                          className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] text-sm"
+                          className={`${INPUT_CLASS} py-1.5 text-sm`}
                         />
                       </div>
                       <div className="flex items-end justify-end sm:col-span-2">
@@ -801,7 +900,7 @@ export function RubricBuilder({
                             };
                             setDraft({ ...draft, components: nextComps });
                           }}
-                          className="rounded-md border border-[#E6DDD8] p-2 text-[#B91C1C] hover:bg-red-50 disabled:opacity-40"
+                          className="rounded-xl border border-[#CCE5EB] p-2 text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-40 dark:border-[#274B58] dark:text-rose-300 dark:hover:bg-rose-950/40"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
@@ -810,7 +909,9 @@ export function RubricBuilder({
 
                     <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
                       <div className="sm:col-span-3">
-                        <label className="mb-1 block text-[11px] text-[#625655] dark:text-[#B6A9A6]">Tipe Input</label>
+                        <label className="mb-1 block text-[11px] font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+                          Tipe Input
+                        </label>
                         <select
                           value={item.inputType}
                           onChange={(e) => {
@@ -820,7 +921,7 @@ export function RubricBuilder({
                             nextItems[iIdx] = {
                               ...item,
                               inputType: t,
-                              minScore: 0,
+                              minScore: t === 'scale_1_4' || t === 'scale_1_5' ? 1 : 0,
                               maxScore:
                                 t === 'scale_1_4'
                                   ? 4
@@ -833,7 +934,7 @@ export function RubricBuilder({
                             nextComps[cIdx] = { ...comp, items: nextItems };
                             setDraft({ ...draft, components: nextComps });
                           }}
-                          className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] text-xs"
+                          className={`${INPUT_CLASS} py-1.5 text-xs`}
                         >
                           <option value="scale_1_4">Skala 1–4</option>
                           <option value="scale_1_5">Skala 1–5</option>
@@ -842,7 +943,9 @@ export function RubricBuilder({
                         </select>
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[11px] text-[#625655] dark:text-[#B6A9A6]">Skor Min</label>
+                        <label className="mb-1 block text-[11px] font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+                          Skor Min
+                        </label>
                         <input
                           type="number"
                           step="any"
@@ -854,11 +957,13 @@ export function RubricBuilder({
                             nextComps[cIdx] = { ...comp, items: nextItems };
                             setDraft({ ...draft, components: nextComps });
                           }}
-                          className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] font-mono text-xs tabular-nums"
+                          className={`${INPUT_CLASS} py-1.5 font-mono text-xs tabular-nums`}
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[11px] text-[#625655] dark:text-[#B6A9A6]">Skor Maks</label>
+                        <label className="mb-1 block text-[11px] font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+                          Skor Maks
+                        </label>
                         <input
                           type="number"
                           step="any"
@@ -870,11 +975,13 @@ export function RubricBuilder({
                             nextComps[cIdx] = { ...comp, items: nextItems };
                             setDraft({ ...draft, components: nextComps });
                           }}
-                          className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] font-mono text-xs tabular-nums"
+                          className={`${INPUT_CLASS} py-1.5 font-mono text-xs tabular-nums`}
                         />
                       </div>
                       <div className="sm:col-span-2">
-                        <label className="mb-1 block text-[11px] text-[#625655] dark:text-[#B6A9A6]">Bobot Butir</label>
+                        <label className="mb-1 block text-[11px] font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+                          Bobot Butir
+                        </label>
                         <input
                           type="number"
                           step="any"
@@ -886,7 +993,7 @@ export function RubricBuilder({
                             nextComps[cIdx] = { ...comp, items: nextItems };
                             setDraft({ ...draft, components: nextComps });
                           }}
-                          className="w-full rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-[#1B1314] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] font-mono text-xs tabular-nums"
+                          className={`${INPUT_CLASS} py-1.5 font-mono text-xs tabular-nums`}
                         />
                       </div>
                       <div className="flex items-center gap-2 pb-1.5 sm:col-span-3">
@@ -901,16 +1008,19 @@ export function RubricBuilder({
                             nextComps[cIdx] = { ...comp, items: nextItems };
                             setDraft({ ...draft, components: nextComps });
                           }}
-                          className="h-4 w-4 rounded border-[#E6DDD8]"
+                          className="h-4 w-4 rounded border-[#CCE5EB] accent-[#D87EA7]"
                         />
-                        <label htmlFor={`req-${cIdx}-${iIdx}`} className="text-xs text-[#625655] dark:text-[#B6A9A6]">
+                        <label
+                          htmlFor={`req-${cIdx}-${iIdx}`}
+                          className="text-xs text-[#4C717B] dark:text-[#9FC2CC]"
+                        >
                           Wajib dinilai
                         </label>
                       </div>
                     </div>
 
-                    <input
-                      type="text"
+                    <textarea
+                      rows={2}
                       value={item.guidance}
                       onChange={(e) => {
                         const nextComps = [...draft.components];
@@ -919,14 +1029,14 @@ export function RubricBuilder({
                         nextComps[cIdx] = { ...comp, items: nextItems };
                         setDraft({ ...draft, components: nextComps });
                       }}
-                      placeholder="Panduan pemberian nilai / kriteria (opsional)"
-                      className="w-full rounded-md border border-[#E6DDD8] bg-[#FAF7F5] px-2.5 py-1.5 text-xs text-[#625655] dark:text-[#B6A9A6] focus:bg-white focus:outline-none"
+                      placeholder="Deskripsi / kriteria skor 1–4 (opsional, tampil di PDF resmi)"
+                      className="w-full rounded-xl border border-[#CCE5EB] bg-[#EFF9FB] px-3 py-2 text-xs text-[#15424E] placeholder:text-[#7FA2AD] focus:border-[#63BAC9] focus:bg-white focus:outline-none dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:placeholder:text-[#6B909B]"
                     />
                   </div>
                 ))}
               </div>
 
-              <div className="border-t border-[#E6DDD8] dark:border-[#31262A] px-4 py-3">
+              <div className="border-t border-[#D9ECF0] bg-[#EFF9FB]/50 px-4 py-3 dark:border-[#23434E] dark:bg-[#18333D]/50">
                 <button
                   type="button"
                   onClick={() => {
@@ -937,7 +1047,7 @@ export function RubricBuilder({
                     };
                     setDraft({ ...draft, components: nextComps });
                   }}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B91C1C] dark:text-[#E5B53B] hover:underline"
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B84F80] hover:underline dark:text-[#EC9BC1]"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Tambah Indikator di {comp.code || `Komponen ${cIdx + 1}`}
@@ -950,131 +1060,230 @@ export function RubricBuilder({
     );
   }
 
-  // List Mode
+  // List Mode (grouped by Event)
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#1B1314] dark:text-[#F5F1EE] sm:text-3xl">
-            Kelola Rubrik Pengawasan
+          <h1 className="font-serif-display text-3xl font-bold tracking-tight text-[#15424E] dark:text-[#EAF6F8]">
+            Kelola Rubrik Kegiatan
           </h1>
-          <p className="mt-1 text-sm text-[#625655] dark:text-[#B6A9A6]">
-            Tambahkan jenis rubrik baru, ubah komponen & indikator, serta atur rumus perhitungan kapan saja tanpa mengubah sistem.
+          <p className="mt-1.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+            Tambah jenis kegiatan baru, kelola daftar jabatan panitia, ubah indikator, dan sesuaikan rumus penilaian kapan saja.
           </p>
         </div>
-        <button
+        <motion.button
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.96 }}
           type="button"
-          onClick={startCreate}
-          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-lg bg-[#B91C1C] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#8E1515] whitespace-nowrap shrink-0 dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]"
+          onClick={() => startCreate(eventFilter !== 'semua' ? eventFilter : undefined)}
+          className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] whitespace-nowrap shrink-0"
         >
           <Plus className="h-4 w-4" />
-          Tambah Rubrik Baru
-        </button>
+          Tambah Rubrik / Kegiatan
+        </motion.button>
       </div>
 
       {notice && (
-        <div className="rounded-lg border border-teal-200 bg-teal-50 px-4 py-3 text-sm text-[#0F766E] dark:border-teal-900 dark:bg-teal-950/50 dark:text-teal-200">
+        <div className="rounded-xl border border-[#8AD1DC] bg-[#EFF9FB] px-4 py-3 text-sm font-medium text-[#15424E] dark:border-[#63BAC9]/50 dark:bg-[#18333D] dark:text-[#EAF6F8]">
           {notice}
         </div>
       )}
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#B91C1C] dark:border-red-900 dark:bg-red-950/50 dark:text-red-200">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200">
           {error}
         </div>
       )}
 
-      <div className="grid gap-4">
-        {rubrics.map((r) => {
-          const itemCount = r.components.reduce((acc, c) => acc + c.items.length, 0);
-          return (
-            <div
-              key={r.id}
-              className="flex flex-col justify-between gap-4 rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416] sm:flex-row sm:items-center sm:p-6"
-            >
-              <div className="min-w-0 flex-1">
-                <p className="text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
-                  <span className="font-mono font-semibold text-[#B91C1C] dark:text-[#E5B53B]">
-                    {r.code}
-                  </span>
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  {r.category}
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  {r.isActive ? 'Aktif' : 'Nonaktif'}
-                </p>
-                <h2 className="mt-1 text-lg font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-                  {r.title}
-                </h2>
-                <p className="mt-1 text-xs text-[#625655] dark:text-[#B6A9A6]">
-                  {r.components.length} komponen
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  {itemCount} butir indikator
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  {FORMULA_LABELS[r.formulaType]?.name}
-                  <span className="mx-2" aria-hidden="true">·</span>
-                  Skala 0–{formatScore(r.scaleMax)}
-                </p>
+      {/* Search + Event Filter Pills */}
+      <div className="space-y-3">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7FA2AD]" />
+          <label htmlFor="builder-search" className="sr-only">
+            Cari kegiatan atau jabatan panitia
+          </label>
+          <input
+            id="builder-search"
+            type="search"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari kegiatan, jabatan, atau kode rubrik..."
+            className="w-full rounded-xl border border-[#CCE5EB] bg-white py-2.5 pl-11 pr-4 text-sm text-[#15424E] placeholder:text-[#7FA2AD] transition-colors focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:placeholder:text-[#6B909B]"
+          />
+        </div>
 
-                {confirmDeleteId === r.id && (
-                  <div className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#7F1D1D] dark:border-red-900 dark:bg-red-950/60 dark:text-red-200">
-                    <span>Hapus rubrik {r.code}?</span>
-                    <button
-                      type="button"
-                      onClick={() => setConfirmDeleteId(null)}
-                      className="rounded border border-[#E6DDD8] bg-white px-2.5 py-1 font-medium text-[#1B1314] dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#F5F1EE]"
-                    >
-                      Batal
-                    </button>
-                    <button
-                      type="button"
-                      disabled={deletingId === r.id}
-                      onClick={() => void handleDelete(r.id)}
-                      className="rounded bg-[#B91C1C] px-2.5 py-1 font-semibold text-white"
-                    >
-                      {deletingId === r.id ? 'Menghapus...' : 'Ya, Hapus'}
-                    </button>
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => onFillRubric(r)}
-                  className="min-h-[38px] rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1B1314] hover:bg-[#FAF7F5] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:hover:bg-[#241B1E]"
-                >
-                  Isi
-                </button>
-                <button
-                  type="button"
-                  onClick={() => startEdit(r)}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-1.5 text-xs font-medium text-[#1B1314] hover:bg-[#FAF7F5] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:hover:bg-[#241B1E]"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  Edit
-                </button>
-                <button
-                  type="button"
-                  onClick={() => startDuplicate(r)}
-                  aria-label={`Duplikat ${r.code}`}
-                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-[#E6DDD8] bg-white px-3 py-1.5 text-xs font-medium text-[#625655] dark:text-[#B6A9A6] hover:bg-[#FAF7F5] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#B6A9A6] dark:hover:bg-[#241B1E]"
-                >
-                  <Copy className="h-3.5 w-3.5" />
-                  Salin
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDeleteId(r.id)}
-                  aria-label={`Hapus ${r.code}`}
-                  className="inline-flex min-h-[38px] items-center gap-1 rounded-lg border border-[#E6DDD8] bg-white px-3 py-1.5 text-xs font-medium text-[#B91C1C] hover:bg-red-50 dark:border-[#31262A] dark:bg-[#140F11] dark:text-red-400 dark:hover:bg-red-950/40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-          );
-        })}
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setEventFilter('semua')}
+            className={`min-h-[34px] rounded-full px-4 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              eventFilter === 'semua'
+                ? 'bg-[#D87EA7] text-white shadow-sm'
+                : 'border border-[#CCE5EB] bg-white text-[#15424E] hover:bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#CDE4EA] dark:hover:bg-[#18333D]'
+            }`}
+          >
+            Semua Kegiatan
+          </button>
+          {allGroups.map((g) => {
+            const active = eventFilter === g.name;
+            return (
+              <button
+                key={g.name}
+                type="button"
+                onClick={() => setEventFilter(g.name)}
+                className={`min-h-[34px] rounded-full px-4 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  active
+                    ? 'bg-[#D87EA7] text-white shadow-sm'
+                    : 'border border-[#CCE5EB] bg-white text-[#15424E] hover:bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#CDE4EA] dark:hover:bg-[#18333D]'
+                }`}
+              >
+                {g.name}
+              </button>
+            );
+          })}
+        </div>
       </div>
+
+      {filteredGroups.length === 0 ? (
+        <div className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-10 text-center dark:border-[#274B58] dark:bg-[#18333D]">
+          <p className="text-sm font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+            Tidak ada rubrik yang cocok dengan pencarian Anda.
+          </p>
+        </div>
+      ) : (
+        <div className="space-y-6">
+          {filteredGroups.map((group) => (
+            <section key={group.name} className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#D9ECF0] pb-2 dark:border-[#23434E]">
+                <div>
+                  <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                    {group.displayName}
+                  </h2>
+                  <p className="text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                    {group.rubrics.length} jabatan · {group.totalIndicators} indikator total
+                  </p>
+                </div>
+                <motion.button
+                  whileTap={{ scale: 0.96 }}
+                  type="button"
+                  onClick={() => startCreate(group.name)}
+                  className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#63BAC9] bg-white px-3.5 py-1 text-xs font-semibold text-[#15424E] transition-colors hover:bg-[#EFF9FB] dark:border-[#63BAC9]/50 dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#18333D]"
+                >
+                  <Plus className="h-3.5 w-3.5 text-[#287D8D] dark:text-[#7CD0DE]" />
+                  Tambah Jabatan
+                </motion.button>
+              </div>
+
+              <div className="grid gap-3">
+                {group.rubrics.map((r, rIdx) => {
+                  const itemCount = r.components.reduce((acc, c) => acc + c.items.length, 0);
+                  const isRose = rIdx % 2 === 1;
+                  return (
+                    <div
+                      key={r.id}
+                      className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]"
+                    >
+                      <div
+                        className={`h-1 w-full ${isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'}`}
+                        aria-hidden="true"
+                      />
+                      <div className="flex flex-col justify-between gap-4 p-4 sm:flex-row sm:items-center sm:px-5">
+                        <div className="flex min-w-0 flex-1 items-start gap-3.5">
+                          <span
+                            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl font-serif-display text-base font-bold text-white shadow-sm ${
+                              isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+                            }`}
+                          >
+                            {getPositionMonogram(r.title)}
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+                              <span className="font-mono font-semibold text-[#15424E] dark:text-[#7CD0DE]">
+                                {r.code}
+                              </span>
+                              <span className="mx-1.5" aria-hidden="true">·</span>
+                              {r.isActive ? 'Aktif' : 'Nonaktif'}
+                              <span className="mx-1.5" aria-hidden="true">·</span>
+                              {itemCount} indikator
+                            </p>
+                            <h3 className="mt-0.5 text-base font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                              {r.title}
+                            </h3>
+                            <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                              {FORMULA_LABELS[r.formulaType]?.name} · Skala 0–{formatScore(r.scaleMax)}
+                            </p>
+
+                            {confirmDeleteId === r.id && (
+                              <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800 dark:border-rose-900 dark:bg-rose-950/60 dark:text-rose-200">
+                                <span>Hapus rubrik {r.code}?</span>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(null)}
+                                  className="rounded-lg border border-[#CCE5EB] bg-white px-2.5 py-1 font-medium text-[#15424E] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8]"
+                                >
+                                  Batal
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === r.id}
+                                  onClick={() => void handleDelete(r.id)}
+                                  className="rounded-lg bg-rose-600 px-2.5 py-1 font-semibold text-white hover:bg-rose-700"
+                                >
+                                  {deletingId === r.id ? 'Menghapus...' : 'Ya, Hapus'}
+                                </button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <motion.button
+                            whileTap={{ scale: 0.96 }}
+                            type="button"
+                            onClick={() => onFillRubric(r)}
+                            className="min-h-[36px] rounded-xl bg-[#D87EA7] px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#C46390]"
+                          >
+                            Isi
+                          </motion.button>
+                          <motion.button
+                            whileTap={{ scale: 0.96 }}
+                            type="button"
+                            onClick={() => startEdit(r)}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-[#15424E] transition-colors hover:bg-[#F3FBFD] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#0F2026]"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                            Edit
+                          </motion.button>
+                          <motion.button
+                            whileTap={{ scale: 0.96 }}
+                            type="button"
+                            onClick={() => startDuplicate(r)}
+                            aria-label={`Duplikat ${r.code}`}
+                            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-[#4C717B] transition-colors hover:bg-[#F3FBFD] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#9FC2CC] dark:hover:bg-[#0F2026]"
+                          >
+                            <Copy className="h-3.5 w-3.5" />
+                            Salin
+                          </motion.button>
+                          <motion.button
+                            whileTap={{ scale: 0.96 }}
+                            type="button"
+                            onClick={() => setConfirmDeleteId(r.id)}
+                            aria-label={`Hapus ${r.code}`}
+                            className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 dark:border-[#274B58] dark:bg-[#132830] dark:text-rose-300 dark:hover:bg-rose-950/40"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </motion.button>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

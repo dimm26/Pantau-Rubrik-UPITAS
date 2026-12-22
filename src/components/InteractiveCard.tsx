@@ -12,20 +12,22 @@ import { useFinePointer } from './motion/useFinePointer.ts';
 interface InteractiveCardProps {
   children: ReactNode;
   className?: string;
+  accent?: 'teal' | 'rose';
   maxTilt?: number;
 }
 
 /**
- * Motion-powered interactive rubric card:
- * - Lifts cleanly on hover (desktop only)
- * - Subtle 3D tilt following cursor with smooth spring return
- * - Traveling gold & crimson spotlight overlay tracking cursor position
- * Disabled on mobile/touch devices and when prefers-reduced-motion is active.
+ * HMPGSD XIII interactive card with:
+ * - Soft spring lift on hover
+ * - Subtle 3D tilt following pointer on desktop
+ * - Gentle teal or dusty rose light sheen following cursor
+ * Disabled on touch devices and when prefers-reduced-motion is active.
  */
 export function InteractiveCard({
   children,
   className = '',
-  maxTilt = 4,
+  accent = 'teal',
+  maxTilt = 3.5,
 }: InteractiveCardProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const finePointer = useFinePointer();
@@ -38,17 +40,19 @@ export function InteractiveCard({
   const spotRawY = useMotionValue(50);
   const spotOpacityRaw = useMotionValue(0);
 
-  const springCfg = { stiffness: 210, damping: 22, mass: 0.55 };
+  const springCfg = { stiffness: 220, damping: 24, mass: 0.55 };
   const sX = useSpring(rawX, springCfg);
   const sY = useSpring(rawY, springCfg);
-  const spotX = useSpring(spotRawX, { stiffness: 240, damping: 28 });
-  const spotY = useSpring(spotRawY, { stiffness: 240, damping: 28 });
+  const spotX = useSpring(spotRawX, { stiffness: 250, damping: 28 });
+  const spotY = useSpring(spotRawY, { stiffness: 250, damping: 28 });
   const spotOpacity = useSpring(spotOpacityRaw, { stiffness: 260, damping: 30 });
 
   const rotateY = useTransform(sX, [-0.5, 0.5], [-maxTilt, maxTilt]);
   const rotateX = useTransform(sY, [-0.5, 0.5], [maxTilt, -maxTilt]);
 
-  const spotlightBg = useMotionTemplate`radial-gradient(300px circle at ${spotX}% ${spotY}%, rgba(229, 181, 59, 0.22), rgba(185, 28, 28, 0.1) 42%, transparent 74%)`;
+  const spotlightBg = useMotionTemplate`radial-gradient(280px circle at ${spotX}% ${spotY}%, ${
+    accent === 'rose' ? 'rgba(216, 126, 167, 0.16)' : 'rgba(99, 186, 201, 0.18)'
+  }, transparent 72%)`;
 
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!enabled || e.pointerType !== 'mouse') return;
@@ -93,13 +97,28 @@ export function InteractiveCard({
         whileHover={
           enabled
             ? {
-                y: -6,
-                transition: { type: 'spring', stiffness: 320, damping: 24 },
+                y: -5,
+                transition: { type: 'spring', stiffness: 360, damping: 24 },
               }
             : undefined
         }
-        className={`relative h-full overflow-hidden transition-[border-color,box-shadow] duration-200 hover:shadow-[0_18px_38px_-18px_rgba(184,134,11,0.3)] dark:hover:shadow-[0_20px_42px_-18px_rgba(229,181,59,0.22)] ${className}`}
+        whileTap={{
+          scale: 0.985,
+          transition: { duration: 0.12 },
+        }}
+        className={`relative h-full overflow-hidden transition-[border-color,box-shadow] duration-200 ${
+          accent === 'rose'
+            ? 'hover:shadow-[0_16px_34px_-18px_rgba(216,126,167,0.48)] dark:hover:shadow-[0_18px_36px_-18px_rgba(216,126,167,0.28)]'
+            : 'hover:shadow-[0_16px_34px_-18px_rgba(46,139,155,0.42)] dark:hover:shadow-[0_18px_36px_-18px_rgba(99,186,201,0.25)]'
+        } ${className}`}
       >
+        {/* Top accent bar matching screenshot card aesthetic */}
+        <div
+          aria-hidden="true"
+          className={`h-[4px] w-full ${
+            accent === 'rose' ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+          }`}
+        />
         {enabled && (
           <motion.div
             aria-hidden="true"
@@ -110,7 +129,7 @@ export function InteractiveCard({
             className="pointer-events-none absolute inset-0 z-0 rounded-[inherit]"
           />
         )}
-        <div className="relative z-10 h-full">{children}</div>
+        <div className="relative z-10 h-[calc(100%-4px)]">{children}</div>
       </motion.div>
     </div>
   );

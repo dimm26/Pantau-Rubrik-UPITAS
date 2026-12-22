@@ -13,6 +13,8 @@ export interface GradeThreshold {
   label: string;
   letter: string;
   minScore: number;
+  /** When true, uses strict lower bound (N > minScore) instead of inclusive (N >= minScore). */
+  exclusiveMin?: boolean;
   tone: GradeTone;
 }
 
@@ -130,6 +132,36 @@ export interface SubmissionSummary {
   createdAt: string;
 }
 
+export interface SupervisorRecapEntry {
+  submissionId: number;
+  submissionCode: string;
+  assessorName: string;
+  assessmentDate: string;
+  finalScore: number;
+  gradeLetter: string;
+  gradeLabel: string;
+  canOpen: boolean;
+}
+
+export interface SupervisorRecap {
+  rubricId: number;
+  rubricCode: string;
+  rubricTitle: string;
+  committeeName: string;
+  scaleMax: number;
+  passingScore: number;
+  gradeThresholds: GradeThreshold[];
+  supervisorCount: number;
+  sumScores: number;
+  averageScore: number;
+  gradeLetter: string;
+  gradeLabel: string;
+  gradeTone: GradeTone;
+  passed: boolean;
+  formulaText: string;
+  entries: SupervisorRecapEntry[];
+}
+
 export interface SubmissionDetail {
   id: number;
   submissionCode: string;
@@ -152,6 +184,7 @@ export interface SubmissionDetail {
   recommendations: string;
   signatureDataUrl: string;
   attachments: SubmissionAttachment[];
+  supervisorRecap?: SupervisorRecap | null;
   createdAt: string;
 }
 

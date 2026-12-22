@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -45,11 +46,14 @@ interface RubricFillerProps {
 }
 
 const GRADE_TONE_CLASSES: Record<string, string> = {
-  emerald: 'text-[#0F766E] dark:text-emerald-400',
-  sky: 'text-[#B8860B] dark:text-[#E5B53B]',
-  amber: 'text-[#B45309] dark:text-amber-400',
-  rose: 'text-[#B91C1C] dark:text-red-400',
+  emerald: 'text-teal-700 dark:text-teal-300',
+  sky: 'text-[#287D8D] dark:text-[#7CD0DE]',
+  amber: 'text-amber-700 dark:text-amber-300',
+  rose: 'text-[#B84F80] dark:text-[#EC9BC1]',
 };
+
+const INPUT_BASE =
+  'w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-[#15424E] placeholder:text-[#7FA2AD] transition-colors focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:placeholder:text-[#6B909B]';
 
 export function RubricFiller({
   rubric,
@@ -64,7 +68,7 @@ export function RubricFiller({
   const [assessorName, setAssessorName] = useState(user?.displayName || '');
   const [assessorNim, setAssessorNim] = useState('');
   const [assessmentDate, setAssessmentDate] = useState(todayStr);
-  const [committeeName, setCommitteeName] = useState('');
+  const [committeeName, setCommitteeName] = useState(rubric.category || '');
   const [scores, setScores] = useState<Record<string, number>>({});
   const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
   const [openNoteKeys, setOpenNoteKeys] = useState<Record<string, boolean>>({});
@@ -136,7 +140,7 @@ export function RubricFiller({
 
   const validateClientForm = (): string[] => {
     const errs: string[] = [];
-    if (assessorName.trim().length < 2) errs.push('Nama lengkap pengisi wajib diisi.');
+    if (assessorName.trim().length < 2) errs.push('Nama lengkap pengawas wajib diisi.');
     if (assessorNim.trim().length < 3) errs.push('NIM wajib diisi.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(assessmentDate)) errs.push('Tanggal pengisian wajib dipilih.');
     if (scoring.formulaError) errs.push(`Rumus rubrik tidak valid: ${scoring.formulaError}`);
@@ -182,7 +186,7 @@ export function RubricFiller({
           assessorName: assessorName.trim(),
           assessorNim: assessorNim.trim(),
           assessmentDate,
-          committeeName: committeeName.trim(),
+          committeeName: committeeName.trim() || rubric.category || '',
           scores,
           itemNotes,
           generalNotes,
@@ -216,20 +220,22 @@ export function RubricFiller({
       : 0;
 
   return (
-    <form onSubmit={handleSubmit} className="pb-24 lg:pb-8">
+    <form onSubmit={handleSubmit} className="pb-24 lg:pb-6">
       {/* Top Context Row */}
       <div className="mb-6 flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <button
+          <motion.button
+            whileHover={{ x: -2 }}
+            whileTap={{ scale: 0.97 }}
             type="button"
             onClick={onBack}
-            className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-[#625655] transition-colors hover:text-[#B91C1C] dark:text-[#B6A9A6] dark:hover:text-[#E5B53B]"
+            className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-[#4C717B] transition-colors hover:text-[#15424E] dark:text-[#9FC2CC] dark:hover:text-white"
           >
             <ArrowLeft className="h-4 w-4" />
-            Kembali ke Daftar Rubrik
-          </button>
-          <p className="text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
-            <span className="font-mono font-semibold text-[#B91C1C] dark:text-[#E5B53B]">
+            Kembali ke Pilihan Jabatan ({rubric.category || 'Daftar'})
+          </motion.button>
+          <p className="text-xs font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+            <span className="font-mono font-semibold text-[#287D8D] dark:text-[#7CD0DE]">
               {rubric.code}
             </span>
             <span className="mx-2" aria-hidden="true">·</span>
@@ -237,11 +243,11 @@ export function RubricFiller({
             <span className="mx-2" aria-hidden="true">·</span>
             {formulaInfo?.name}
           </p>
-          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#1B1314] dark:text-[#F5F1EE] sm:text-3xl">
+          <h1 className="mt-1 font-serif-display text-2xl font-bold tracking-tight text-[#15424E] dark:text-[#EAF6F8] sm:text-3xl">
             {rubric.title}
           </h1>
           {rubric.description && (
-            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
+            <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
               {rubric.description}
             </p>
           )}
@@ -251,19 +257,19 @@ export function RubricFiller({
           <div className="w-full shrink-0 sm:w-64">
             <label
               htmlFor="switch-rubric"
-              className="mb-1 block text-xs font-medium text-[#625655] dark:text-[#B6A9A6]"
+              className="mb-1 block text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]"
             >
-              Ganti Jenis Rubrik
+              Ganti Jabatan / Divisi
             </label>
             <select
               id="switch-rubric"
               value={rubric.id}
               onChange={(e) => handleRubricSwitch(Number(e.target.value))}
-              className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 text-sm text-[#1B1314] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#1A1416] dark:text-[#F5F1EE] dark:focus:border-[#E5B53B]"
+              className="w-full rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 text-sm text-[#15424E] focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8]"
             >
               {availableRubrics.map((r) => (
                 <option key={r.id} value={r.id}>
-                  {r.code} — {r.title}
+                  {r.title} ({r.code})
                 </option>
               ))}
             </select>
@@ -275,7 +281,7 @@ export function RubricFiller({
       {formErrors.length > 0 && (
         <div
           role="alert"
-          className="mb-6 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-[#991B1B] dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-200"
+          className="mb-6 rounded-2xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200"
         >
           <div className="flex items-start gap-2.5">
             <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
@@ -294,85 +300,88 @@ export function RubricFiller({
       <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
         {/* Main Form Column */}
         <div className="space-y-6 lg:col-span-8">
-          {/* 1. Identitas Pengisi */}
-          <section className="rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416] sm:p-6">
-            <h2 className="text-lg font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-              1. Identitas Pengisi
-            </h2>
-            <p className="mt-0.5 text-sm text-[#625655] dark:text-[#B6A9A6]">
-              Lengkapi data pengawas sebagai bagian resmi laporan hasil pengawasan.
-            </p>
-            <div className="mt-5 grid gap-4 sm:grid-cols-2">
-              <div>
-                <label
-                  htmlFor="assessor-name"
-                  className="mb-1.5 block text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]"
-                >
-                  Nama Lengkap Pengisi <span className="text-[#B91C1C]">*</span>
-                </label>
-                <input
-                  id="assessor-name"
-                  type="text"
-                  value={assessorName}
-                  onChange={(e) => setAssessorName(e.target.value)}
-                  placeholder="Contoh: Budi Santoso"
-                  className={`w-full rounded-lg border bg-white px-3.5 py-2.5 text-sm text-[#1B1314] placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:bg-[#140F11] dark:text-[#F5F1EE] dark:placeholder:text-[#7D6E6B] dark:focus:border-[#E5B53B] dark:focus:ring-[#E5B53B]/20 ${
-                    submitAttempted && assessorName.trim().length < 2
-                      ? 'border-red-400 dark:border-red-500'
-                      : 'border-[#E6DDD8] dark:border-[#31262A]'
-                  }`}
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="assessor-nim"
-                  className="mb-1.5 block text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]"
-                >
-                  NIM <span className="text-[#B91C1C]">*</span>
-                </label>
-                <input
-                  id="assessor-nim"
-                  type="text"
-                  value={assessorNim}
-                  onChange={(e) => setAssessorNim(e.target.value)}
-                  placeholder="Contoh: 2310511042"
-                  className={`w-full rounded-lg border bg-white px-3.5 py-2.5 font-mono text-sm text-[#1B1314] placeholder:font-sans placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:bg-[#140F11] dark:text-[#F5F1EE] dark:placeholder:text-[#7D6E6B] dark:focus:border-[#E5B53B] dark:focus:ring-[#E5B53B]/20 ${
-                    submitAttempted && assessorNim.trim().length < 3
-                      ? 'border-red-400 dark:border-red-500'
-                      : 'border-[#E6DDD8] dark:border-[#31262A]'
-                  }`}
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="assessment-date"
-                  className="mb-1.5 block text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]"
-                >
-                  Tanggal Pengisian <span className="text-[#B91C1C]">*</span>
-                </label>
-                <input
-                  id="assessment-date"
-                  type="date"
-                  value={assessmentDate}
-                  onChange={(e) => setAssessmentDate(e.target.value)}
-                  className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-2.5 text-sm text-[#1B1314] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:focus:border-[#E5B53B]"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="committee-name"
-                  className="mb-1.5 block text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]"
-                >
-                  Nama Kepanitiaan / Kegiatan
-                </label>
-                <input
-                  id="committee-name"
-                  type="text"
-                  value={committeeName}
-                  onChange={(e) => setCommitteeName(e.target.value)}
-                  placeholder="Contoh: Panitia MOKA-KU UPI 2026"
-                  className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-2.5 text-sm text-[#1B1314] placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:placeholder:text-[#7D6E6B] dark:focus:border-[#E5B53B]"
-                />
+          {/* 1. Identitas Pengawas */}
+          <section className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]">
+            <div className="h-1 w-full bg-[#63BAC9]" aria-hidden="true" />
+            <div className="p-5 sm:p-6">
+              <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                1. Identitas Pengawas
+              </h2>
+              <p className="mt-0.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                Lengkapi data pengawas sebagai bagian resmi laporan pengawasan HMPGSD XIII.
+              </p>
+              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label
+                    htmlFor="assessor-name"
+                    className="mb-1.5 block text-sm font-medium text-[#15424E] dark:text-[#EAF6F8]"
+                  >
+                    Nama Lengkap Pengawas <span className="text-[#C46390]">*</span>
+                  </label>
+                  <input
+                    id="assessor-name"
+                    type="text"
+                    value={assessorName}
+                    onChange={(e) => setAssessorName(e.target.value)}
+                    placeholder="Contoh: Nadia Rahmawati"
+                    className={`${INPUT_BASE} ${
+                      submitAttempted && assessorName.trim().length < 2
+                        ? 'border-rose-400 dark:border-rose-500'
+                        : 'border-[#CCE5EB] dark:border-[#274B58]'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="assessor-nim"
+                    className="mb-1.5 block text-sm font-medium text-[#15424E] dark:text-[#EAF6F8]"
+                  >
+                    NIM <span className="text-[#C46390]">*</span>
+                  </label>
+                  <input
+                    id="assessor-nim"
+                    type="text"
+                    value={assessorNim}
+                    onChange={(e) => setAssessorNim(e.target.value)}
+                    placeholder="Contoh: 2305112"
+                    className={`${INPUT_BASE} font-mono placeholder:font-sans ${
+                      submitAttempted && assessorNim.trim().length < 3
+                        ? 'border-rose-400 dark:border-rose-500'
+                        : 'border-[#CCE5EB] dark:border-[#274B58]'
+                    }`}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="assessment-date"
+                    className="mb-1.5 block text-sm font-medium text-[#15424E] dark:text-[#EAF6F8]"
+                  >
+                    Tanggal Pengisian <span className="text-[#C46390]">*</span>
+                  </label>
+                  <input
+                    id="assessment-date"
+                    type="date"
+                    value={assessmentDate}
+                    onChange={(e) => setAssessmentDate(e.target.value)}
+                    className={`${INPUT_BASE} border-[#CCE5EB] dark:border-[#274B58]`}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="committee-name"
+                    className="mb-1.5 block text-sm font-medium text-[#15424E] dark:text-[#EAF6F8]"
+                  >
+                    Nama Kegiatan / Kepanitiaan
+                  </label>
+                  <input
+                    id="committee-name"
+                    type="text"
+                    value={committeeName}
+                    onChange={(e) => setCommitteeName(e.target.value)}
+                    placeholder="Contoh: Open Recruitment x Open House"
+                    className={`${INPUT_BASE} border-[#CCE5EB] dark:border-[#274B58]`}
+                  />
+                </div>
               </div>
             </div>
           </section>
@@ -380,43 +389,49 @@ export function RubricFiller({
           {/* 2. Komponen & Indikator Penilaian */}
           <section className="space-y-4">
             <div className="flex items-baseline justify-between gap-2">
-              <h2 className="text-lg font-bold text-[#1B1314] dark:text-[#F5F1EE]">
+              <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
                 2. Penilaian Indikator
               </h2>
-              <span className="font-mono text-xs text-[#625655] tabular-nums dark:text-[#B6A9A6]">
+              <span className="font-mono text-xs font-medium text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
                 {scoring.answeredItems} / {scoring.totalItems} terisi
               </span>
             </div>
 
             {rubric.components.map((comp, cIdx) => {
               const compResult = scoring.componentResults[cIdx];
+              const isRose = cIdx % 2 === 1;
               return (
                 <div
                   key={comp.id ?? `${comp.code}-${cIdx}`}
-                  className="rounded-xl border border-[#E6DDD8] bg-white dark:border-[#31262A] dark:bg-[#1A1416]"
+                  className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-white dark:border-[#274B58] dark:bg-[#132830]"
                 >
-                  <div className="flex flex-col justify-between gap-2 border-b border-[#E6DDD8] px-5 py-4 dark:border-[#31262A] sm:flex-row sm:items-center sm:px-6">
+                  <div
+                    className={`h-1 w-full ${isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'}`}
+                    aria-hidden="true"
+                  />
+                  <div className="flex flex-col justify-between gap-2 border-b border-[#D9ECF0] bg-[#EFF9FB] px-5 py-4 dark:border-[#23434E] dark:bg-[#18333D] sm:flex-row sm:items-center sm:px-6">
                     <div>
-                      <h3 className="text-base font-bold text-[#1B1314] dark:text-[#F5F1EE]">
+                      <h3 className="text-base font-bold text-[#15424E] dark:text-[#EAF6F8]">
                         {comp.code}. {comp.title}
                       </h3>
                       {comp.description && (
-                        <p className="mt-0.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
+                        <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                           {comp.description}
                         </p>
                       )}
                     </div>
-                    <div className="shrink-0 font-mono text-xs text-[#625655] tabular-nums dark:text-[#B6A9A6] sm:text-right">
-                      {rubric.formulaType === 'weighted_component' && (
-                        <span className="mr-3">Bobot {formatScore(comp.weight)}%</span>
-                      )}
-                      <span className="font-semibold text-[#B91C1C] dark:text-[#E5B53B]">
+                    <div className="shrink-0 font-mono text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC] sm:text-right">
+                      <span>
+                        Skor {formatScore(compResult?.rawTotal ?? 0)}/{formatScore(compResult?.maxTotal ?? 0)}
+                      </span>
+                      <span className="mx-2" aria-hidden="true">·</span>
+                      <span className="font-semibold text-[#B84F80] dark:text-[#EC9BC1]">
                         Nilai {formatScore(compResult?.normalizedScore ?? 0)}
                       </span>
                     </div>
                   </div>
 
-                  <div className="divide-y divide-[#EFE7E3] dark:divide-[#2A2023]">
+                  <div className="divide-y divide-[#D9ECF0] dark:divide-[#23434E]">
                     {comp.items.map((item) => {
                       const key = getItemScoreKey(item);
                       const val = scores[key];
@@ -424,27 +439,32 @@ export function RubricFiller({
                       const noteOpen = Boolean(openNoteKeys[key]) || Boolean(itemNotes[key]);
 
                       return (
-                        <div key={key} className="px-5 py-4 sm:px-6">
+                        <div key={key} className="px-5 py-4 transition-colors hover:bg-[#F7FCFD] dark:hover:bg-[#17303A] sm:px-6">
                           <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                             <div className="min-w-0 flex-1">
-                              <p className="text-sm font-medium leading-snug text-[#1B1314] dark:text-[#F5F1EE]">
-                                <span className="mr-2 font-mono text-xs font-semibold text-[#B8860B] dark:text-[#E5B53B]">
+                              <p className="whitespace-pre-line text-sm font-semibold leading-snug text-[#15424E] dark:text-[#EAF6F8]">
+                                <span className="mr-2 font-mono text-xs font-bold text-[#287D8D] dark:text-[#7CD0DE]">
                                   {item.code}
                                 </span>
                                 {item.indicator}
                                 {item.isRequired && (
-                                  <span className="ml-1 text-[#B91C1C]" aria-hidden="true">
+                                  <span className="ml-1 text-[#C46390]" aria-hidden="true">
                                     *
                                   </span>
                                 )}
                               </p>
                               {item.guidance && (
-                                <p className="mt-1 text-xs leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
+                                <p className="mt-1.5 whitespace-pre-line text-xs leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
                                   {item.guidance}
                                 </p>
                               )}
+                              {val !== undefined && (
+                                <p className="mt-1.5 font-mono text-[11px] font-semibold text-[#287D8D] tabular-nums dark:text-[#7CD0DE]">
+                                  Skor dipilih: {formatScore(val)} / {formatScore(item.maxScore)}
+                                </p>
+                              )}
                               {isMissing && (
-                                <p className="mt-1 text-xs font-medium text-[#B91C1C] dark:text-red-400">
+                                <p className="mt-1 text-xs font-medium text-rose-700 dark:text-rose-300">
                                   Nilai indikator ini wajib diisi.
                                 </p>
                               )}
@@ -463,28 +483,31 @@ export function RubricFiller({
                                   ).map((n) => {
                                     const selected = val === n;
                                     return (
-                                      <button
+                                      <motion.button
                                         key={n}
+                                        whileHover={{ y: -2 }}
+                                        whileTap={{ scale: 0.9 }}
                                         type="button"
                                         role="radio"
                                         aria-checked={selected}
                                         aria-label={`Skor ${n} untuk indikator ${item.code}`}
                                         onClick={() => handleScoreChange(item, n)}
-                                        className={`flex h-10 w-10 items-center justify-center rounded-lg border font-mono text-sm font-semibold tabular-nums transition-all hover:-translate-y-0.5 ${
+                                        className={`flex h-10 w-10 items-center justify-center rounded-xl border font-mono text-sm font-bold tabular-nums transition-colors ${
                                           selected
-                                            ? 'border-[#B91C1C] bg-[#B91C1C] text-white dark:border-[#E5B53B] dark:bg-[#E5B53B] dark:text-[#110D0E]'
+                                            ? 'border-[#D87EA7] bg-[#D87EA7] text-white shadow-sm'
                                             : isMissing
-                                              ? 'border-red-300 bg-white text-[#1B1314] hover:bg-red-50 dark:border-red-600 dark:bg-[#140F11] dark:text-[#F5F1EE]'
-                                              : 'border-[#E6DDD8] bg-white text-[#1B1314] hover:border-[#B8860B]/70 hover:bg-[#FBF6E9] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:hover:border-[#E5B53B]/70 dark:hover:bg-[#241C16]'
+                                              ? 'border-rose-400 bg-white text-[#15424E] hover:bg-rose-50 dark:border-rose-500 dark:bg-[#0F2026] dark:text-[#EAF6F8]'
+                                              : 'border-[#CCE5EB] bg-[#EFF9FB] text-[#15424E] hover:border-[#63BAC9] hover:bg-[#DCF1F5] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:hover:border-[#63BAC9] dark:hover:bg-[#1A3944]'
                                         }`}
                                       >
                                         {n}
-                                      </button>
+                                      </motion.button>
                                     );
                                   })}
                                 </div>
                               ) : item.inputType === 'checkbox' ? (
-                                <button
+                                <motion.button
+                                  whileTap={{ scale: 0.95 }}
                                   type="button"
                                   onClick={() =>
                                     handleScoreChange(
@@ -492,15 +515,15 @@ export function RubricFiller({
                                       val === item.maxScore ? item.minScore : item.maxScore,
                                     )
                                   }
-                                  className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-sm font-medium transition-colors whitespace-nowrap ${
+                                  className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap ${
                                     val === item.maxScore
-                                      ? 'border-[#0F766E] bg-[#ECFDF5] text-[#0F766E] dark:border-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-300'
-                                      : 'border-[#E6DDD8] bg-white text-[#625655] hover:bg-[#FAF7F5] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#B6A9A6]'
+                                      ? 'border-[#63BAC9] bg-[#63BAC9] text-white'
+                                      : 'border-[#CCE5EB] bg-[#EFF9FB] text-[#4C717B] hover:bg-[#DCF1F5] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]'
                                   }`}
                                 >
                                   <CheckCircle2 className="h-4 w-4" />
                                   {val === item.maxScore ? 'Terpenuhi' : 'Belum'}
-                                </button>
+                                </motion.button>
                               ) : (
                                 <div className="flex items-center gap-2">
                                   <label className="sr-only" htmlFor={`score-${key}`}>
@@ -520,39 +543,39 @@ export function RubricFiller({
                                       )
                                     }
                                     placeholder={`${item.minScore}–${item.maxScore}`}
-                                    className={`w-24 rounded-lg border bg-white px-3 py-2 text-right font-mono text-sm text-[#1B1314] tabular-nums focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:bg-[#140F11] dark:text-[#F5F1EE] dark:focus:border-[#E5B53B] ${
+                                    className={`w-24 rounded-xl border bg-white px-3 py-2 text-right font-mono text-sm text-[#15424E] tabular-nums focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:bg-[#0F2026] dark:text-[#EAF6F8] ${
                                       isMissing
-                                        ? 'border-red-400 dark:border-red-500'
-                                        : 'border-[#E6DDD8] dark:border-[#31262A]'
+                                        ? 'border-rose-400 dark:border-rose-500'
+                                        : 'border-[#CCE5EB] dark:border-[#274B58]'
                                     }`}
                                   />
-                                  <span className="font-mono text-xs text-[#625655] tabular-nums dark:text-[#B6A9A6]">
+                                  <span className="font-mono text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
                                     / {formatScore(item.maxScore)}
                                   </span>
                                 </div>
                               )}
                               {rubric.formulaType === 'weighted_item' && (
-                                <p className="mt-1 text-right font-mono text-[11px] text-[#625655] tabular-nums dark:text-[#B6A9A6]">
+                                <p className="mt-1 text-right font-mono text-[11px] text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
                                   Bobot butir: {formatScore(item.weight)}%
                                 </p>
                               )}
                             </div>
                           </div>
 
-                          <div className="mt-2">
+                          <div className="mt-2.5">
                             <button
                               type="button"
                               onClick={() =>
                                 setOpenNoteKeys((prev) => ({ ...prev, [key]: !noteOpen }))
                               }
-                              className="inline-flex items-center gap-1 text-xs font-medium text-[#625655] hover:text-[#B91C1C] dark:text-[#B6A9A6] dark:hover:text-[#E5B53B]"
+                              className="inline-flex items-center gap-1 text-xs font-medium text-[#4C717B] transition-colors hover:text-[#B84F80] dark:text-[#9FC2CC] dark:hover:text-[#EC9BC1]"
                             >
                               {noteOpen ? (
                                 <ChevronUp className="h-3.5 w-3.5" />
                               ) : (
                                 <ChevronDown className="h-3.5 w-3.5" />
                               )}
-                              {itemNotes[key] ? 'Ubah catatan butir' : 'Tambah catatan singkat'}
+                              {itemNotes[key] ? 'Ubah keterangan butir' : 'Tambah keterangan singkat'}
                             </button>
                             {noteOpen && (
                               <input
@@ -562,7 +585,7 @@ export function RubricFiller({
                                   setItemNotes((prev) => ({ ...prev, [key]: e.target.value }))
                                 }
                                 placeholder="Contoh: Briefing dimulai terlambat 10 menit karena kendala audio."
-                                className="mt-2 w-full rounded-lg border border-[#E6DDD8] bg-[#FAF7F5] px-3 py-2 text-xs text-[#1B1314] placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:bg-white focus:outline-none dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:focus:border-[#E5B53B]"
+                                className="mt-2 w-full rounded-xl border border-[#CCE5EB] bg-[#EFF9FB] px-3 py-2 text-xs text-[#15424E] placeholder:text-[#7FA2AD] focus:border-[#63BAC9] focus:bg-white focus:outline-none dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8]"
                               />
                             )}
                           </div>
@@ -576,219 +599,228 @@ export function RubricFiller({
           </section>
 
           {/* 3. Dokumentasi Pendukung */}
-          <section className="rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416] sm:p-6">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="text-lg font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-                  3. Dokumentasi & Bukti Pendukung
-                </h2>
-                <p className="mt-0.5 text-sm text-[#625655] dark:text-[#B6A9A6]">
-                  Unggah foto lapangan (JPG, PNG, WebP) atau berkas PDF (maks. {MAX_ATTACHMENTS} file).
-                </p>
+          <section className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]">
+            <div className="h-1 w-full bg-[#D87EA7]" aria-hidden="true" />
+            <div className="p-5 sm:p-6">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                    3. Dokumentasi & Bukti Pendukung
+                  </h2>
+                  <p className="mt-0.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                    Unggah foto kegiatan (JPG, PNG, WebP) atau berkas PDF (maks. {MAX_ATTACHMENTS} file).
+                  </p>
+                </div>
+                <span className="font-mono text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                  {attachments.length} / {MAX_ATTACHMENTS} file
+                </span>
               </div>
-              <span className="font-mono text-xs text-[#625655] tabular-nums dark:text-[#B6A9A6]">
-                {attachments.length} / {MAX_ATTACHMENTS} file
-              </span>
-            </div>
 
-            <div className="mt-4">
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept={ACCEPTED_UPLOAD_MIMES.join(',')}
-                onChange={(e) => handleFilesSelected(e.target.files)}
-                className="sr-only"
-                id="attachment-upload"
-              />
-              <label
-                htmlFor="attachment-upload"
-                className={`flex cursor-pointer flex-col items-center justify-center rounded-lg border border-dashed px-4 py-7 text-center transition-colors ${
-                  attachments.length >= MAX_ATTACHMENTS
-                    ? 'cursor-not-allowed border-[#E6DDD8] bg-[#FAF7F5] opacity-60 dark:border-[#31262A] dark:bg-[#140F11]'
-                    : 'border-[#C9B7B0] bg-[#FAF7F5] hover:border-[#B91C1C] hover:bg-[#FEF2F2]/60 dark:border-[#4B3A40] dark:bg-[#140F11] dark:hover:border-[#E5B53B] dark:hover:bg-[#241C16]'
-                }`}
-              >
-                {uploading ? (
-                  <Loader2 className="h-6 w-6 animate-spin text-[#B91C1C] dark:text-[#E5B53B]" />
-                ) : (
-                  <ImagePlus className="h-6 w-6 text-[#B91C1C] dark:text-[#E5B53B]" />
+              <div className="mt-4">
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept={ACCEPTED_UPLOAD_MIMES.join(',')}
+                  onChange={(e) => handleFilesSelected(e.target.files)}
+                  className="sr-only"
+                  id="attachment-upload"
+                />
+                <label
+                  htmlFor="attachment-upload"
+                  className={`flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed px-4 py-7 text-center transition-colors ${
+                    attachments.length >= MAX_ATTACHMENTS
+                      ? 'cursor-not-allowed border-[#CCE5EB] bg-white/60 opacity-60 dark:border-[#274B58] dark:bg-[#0F2026]'
+                      : 'border-[#8AC1CD] bg-white hover:border-[#D87EA7] hover:bg-[#FDF5F9] dark:border-[#36606E] dark:bg-[#0F2026] dark:hover:border-[#D87EA7] dark:hover:bg-[#1B2C38]'
+                  }`}
+                >
+                  {uploading ? (
+                    <Loader2 className="h-6 w-6 animate-spin text-[#D87EA7]" />
+                  ) : (
+                    <ImagePlus className="h-6 w-6 text-[#D87EA7]" />
+                  )}
+                  <span className="mt-2 text-sm font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                    {uploading ? 'Memproses file...' : 'Pilih foto bersama atau dokumen PDF'}
+                  </span>
+                  <span className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                    Foto otomatis dioptimalkan agar tampil rapi di lembar Foto Bersama pada PDF resmi.
+                  </span>
+                </label>
+
+                {uploadError && (
+                  <p className="mt-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+                    {uploadError}
+                  </p>
                 )}
-                <span className="mt-2 text-sm font-semibold text-[#1B1314] dark:text-[#F5F1EE]">
-                  {uploading ? 'Memproses file...' : 'Pilih foto atau dokumen PDF'}
-                </span>
-                <span className="mt-0.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
-                  Foto otomatis dioptimalkan agar unggahan cepat dan rapi di laporan PDF.
-                </span>
-              </label>
 
-              {uploadError && (
-                <p className="mt-2 text-xs font-medium text-[#B91C1C] dark:text-red-400">
-                  {uploadError}
-                </p>
-              )}
-
-              {attachments.length > 0 && (
-                <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                  {attachments.map((att, idx) => (
-                    <div
-                      key={`${att.fileName}-${idx}`}
-                      className="overflow-hidden rounded-lg border border-[#E6DDD8] bg-white dark:border-[#31262A] dark:bg-[#140F11]"
-                    >
-                      {att.mimeType.startsWith('image/') ? (
-                        <img
-                          src={att.dataBase64}
-                          alt={att.fileName}
-                          className="h-36 w-full object-cover"
-                        />
-                      ) : (
-                        <div className="flex h-36 items-center justify-center bg-[#FAF7F5] text-[#B91C1C] dark:bg-[#1E171A] dark:text-[#E5B53B]">
-                          <div className="flex flex-col items-center gap-1.5 px-3 text-center">
-                            <FileText className="h-8 w-8" />
-                            <span className="line-clamp-1 text-xs font-medium">{att.fileName}</span>
+                {attachments.length > 0 && (
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    {attachments.map((att, idx) => (
+                      <div
+                        key={`${att.fileName}-${idx}`}
+                        className="overflow-hidden rounded-xl border border-[#CCE5EB] bg-white dark:border-[#274B58] dark:bg-[#0F2026]"
+                      >
+                        {att.mimeType.startsWith('image/') ? (
+                          <img
+                            src={att.dataBase64}
+                            alt={att.fileName}
+                            className="h-36 w-full object-cover"
+                          />
+                        ) : (
+                          <div className="flex h-36 items-center justify-center bg-[#EFF9FB] text-[#287D8D] dark:bg-[#18333D] dark:text-[#7CD0DE]">
+                            <div className="flex flex-col items-center gap-1.5 px-3 text-center">
+                              <FileText className="h-8 w-8" />
+                              <span className="line-clamp-1 text-xs font-medium">{att.fileName}</span>
+                            </div>
+                          </div>
+                        )}
+                        <div className="space-y-2 p-3">
+                          <div className="flex items-center justify-between gap-2 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                            <span className="flex min-w-0 items-center gap-1 truncate">
+                              <Paperclip className="h-3 w-3 shrink-0" />
+                              <span className="truncate">{att.fileName}</span>
+                            </span>
+                            <span className="shrink-0 font-mono tabular-nums">
+                              {formatBytes(att.fileSize)}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="text"
+                              value={att.caption}
+                              onChange={(e) => {
+                                const nextVal = e.target.value;
+                                setAttachments((prev) =>
+                                  prev.map((a, i) => (i === idx ? { ...a, caption: nextVal } : a)),
+                                );
+                              }}
+                              placeholder="Keterangan foto/file (opsional)"
+                              className="min-w-0 flex-1 rounded-lg border border-[#CCE5EB] bg-white px-2.5 py-1.5 text-xs text-[#15424E] focus:border-[#63BAC9] focus:outline-none dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8]"
+                            />
+                            <button
+                              type="button"
+                              aria-label={`Hapus lampiran ${att.fileName}`}
+                              onClick={() =>
+                                setAttachments((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[#CCE5EB] text-rose-700 hover:bg-rose-50 dark:border-[#274B58] dark:text-rose-300 dark:hover:bg-rose-950/40"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
                           </div>
                         </div>
-                      )}
-                      <div className="space-y-2 p-3">
-                        <div className="flex items-center justify-between gap-2 text-xs text-[#625655] dark:text-[#B6A9A6]">
-                          <span className="flex min-w-0 items-center gap-1 truncate">
-                            <Paperclip className="h-3 w-3 shrink-0" />
-                            <span className="truncate">{att.fileName}</span>
-                          </span>
-                          <span className="shrink-0 font-mono tabular-nums">
-                            {formatBytes(att.fileSize)}
-                          </span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <input
-                            type="text"
-                            value={att.caption}
-                            onChange={(e) => {
-                              const nextVal = e.target.value;
-                              setAttachments((prev) =>
-                                prev.map((a, i) => (i === idx ? { ...a, caption: nextVal } : a)),
-                              );
-                            }}
-                            placeholder="Keterangan foto/file (opsional)"
-                            className="min-w-0 flex-1 rounded-md border border-[#E6DDD8] bg-white px-2.5 py-1.5 text-xs text-[#1B1314] focus:border-[#B91C1C] focus:outline-none dark:border-[#31262A] dark:bg-[#1A1416] dark:text-[#F5F1EE]"
-                          />
-                          <button
-                            type="button"
-                            aria-label={`Hapus lampiran ${att.fileName}`}
-                            onClick={() =>
-                              setAttachments((prev) => prev.filter((_, i) => i !== idx))
-                            }
-                            className="flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-[#E6DDD8] text-[#B91C1C] hover:bg-red-50 dark:border-[#31262A] dark:text-red-400 dark:hover:bg-red-950/40"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
           {/* 4. Catatan & Evaluasi */}
-          <section className="rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416] sm:p-6">
-            <h2 className="text-lg font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-              4. Catatan & Evaluasi
-            </h2>
-            <p className="mt-0.5 text-sm text-[#625655] dark:text-[#B6A9A6]">
-              Tuliskan temuan lapangan, kendala yang muncul, masukan perbaikan, serta evaluasi menyeluruh.
-            </p>
-            <div className="mt-4 space-y-4">
-              <div>
-                <label
-                  htmlFor="findings-input"
-                  className="mb-1.5 block text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]"
-                >
-                  Temuan & Kendala Selama Pengawasan
-                </label>
-                <textarea
-                  id="findings-input"
-                  rows={3}
-                  value={findings}
-                  onChange={(e) => setFindings(e.target.value)}
-                  placeholder="Catat hal penting atau kendala teknis yang ditemukan di lapangan..."
-                  className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-2.5 text-sm text-[#1B1314] placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:placeholder:text-[#7D6E6B] dark:focus:border-[#E5B53B]"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="recommendations-input"
-                  className="mb-1.5 block text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]"
-                >
-                  Masukan & Rekomendasi Perbaikan
-                </label>
-                <textarea
-                  id="recommendations-input"
-                  rows={3}
-                  value={recommendations}
-                  onChange={(e) => setRecommendations(e.target.value)}
-                  placeholder="Tuliskan saran konstruktif untuk tindak lanjut panitia..."
-                  className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-2.5 text-sm text-[#1B1314] placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:placeholder:text-[#7D6E6B] dark:focus:border-[#E5B53B]"
-                />
-              </div>
-              <div>
-                <label
-                  htmlFor="general-notes-input"
-                  className="mb-1.5 block text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]"
-                >
-                  Catatan Evaluasi Umum
-                </label>
-                <textarea
-                  id="general-notes-input"
-                  rows={3}
-                  value={generalNotes}
-                  onChange={(e) => setGeneralNotes(e.target.value)}
-                  placeholder="Ringkasan keseluruhan jalannya kegiatan atau kepanitiaan..."
-                  className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-2.5 text-sm text-[#1B1314] placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#F5F1EE] dark:placeholder:text-[#7D6E6B] dark:focus:border-[#E5B53B]"
-                />
+          <section className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]">
+            <div className="h-1 w-full bg-[#63BAC9]" aria-hidden="true" />
+            <div className="p-5 sm:p-6">
+              <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                4. Catatan & Evaluasi
+              </h2>
+              <p className="mt-0.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                Tuliskan temuan lapangan, masukan perbaikan, serta catatan penting pengawasan.
+              </p>
+              <div className="mt-4 space-y-4">
+                <div>
+                  <label
+                    htmlFor="findings-input"
+                    className="mb-1.5 block text-sm font-medium text-[#15424E] dark:text-[#EAF6F8]"
+                  >
+                    Temuan & Kendala Selama Pengawasan
+                  </label>
+                  <textarea
+                    id="findings-input"
+                    rows={3}
+                    value={findings}
+                    onChange={(e) => setFindings(e.target.value)}
+                    placeholder="Catat hal penting atau kendala teknis yang ditemukan di lapangan..."
+                    className={`${INPUT_BASE} border-[#CCE5EB] dark:border-[#274B58]`}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="recommendations-input"
+                    className="mb-1.5 block text-sm font-medium text-[#15424E] dark:text-[#EAF6F8]"
+                  >
+                    Masukan & Rekomendasi Perbaikan
+                  </label>
+                  <textarea
+                    id="recommendations-input"
+                    rows={3}
+                    value={recommendations}
+                    onChange={(e) => setRecommendations(e.target.value)}
+                    placeholder="Tuliskan saran konstruktif untuk tindak lanjut panitia..."
+                    className={`${INPUT_BASE} border-[#CCE5EB] dark:border-[#274B58]`}
+                  />
+                </div>
+                <div>
+                  <label
+                    htmlFor="general-notes-input"
+                    className="mb-1.5 block text-sm font-medium text-[#15424E] dark:text-[#EAF6F8]"
+                  >
+                    Catatan Penting / Evaluasi Umum
+                  </label>
+                  <textarea
+                    id="general-notes-input"
+                    rows={3}
+                    value={generalNotes}
+                    onChange={(e) => setGeneralNotes(e.target.value)}
+                    placeholder="Ringkasan keseluruhan jalannya kegiatan atau kinerja jabatan..."
+                    className={`${INPUT_BASE} border-[#CCE5EB] dark:border-[#274B58]`}
+                  />
+                </div>
               </div>
             </div>
           </section>
 
           {/* 5. Tanda Tangan Digital */}
-          <section className="rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416] sm:p-6">
-            <h2 className="text-lg font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-              5. Tanda Tangan Digital <span className="text-[#B91C1C]">*</span>
-            </h2>
-            <p className="mt-0.5 text-sm text-[#625655] dark:text-[#B6A9A6]">
-              Tanda tangan Anda akan tercantum langsung pada arsip laporan dan dokumen PDF.
-            </p>
-            <div className="mt-4">
-              <SignaturePad
-                value={signatureDataUrl}
-                onChange={setSignatureDataUrl}
-                hasError={submitAttempted && !signatureDataUrl}
-              />
+          <section className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]">
+            <div className="h-1 w-full bg-[#D87EA7]" aria-hidden="true" />
+            <div className="p-5 sm:p-6">
+              <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                5. Tanda Tangan Digital <span className="text-[#C46390]">*</span>
+              </h2>
+              <p className="mt-0.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                Bubuhkan tanda tangan Anda sebagai validasi hasil penilaian pada laporan dan dokumen PDF resmi.
+              </p>
+              <div className="mt-4">
+                <SignaturePad
+                  value={signatureDataUrl}
+                  onChange={setSignatureDataUrl}
+                  hasError={submitAttempted && !signatureDataUrl}
+                />
+              </div>
             </div>
           </section>
         </div>
 
         {/* Sticky Live Scoring Sidebar (Desktop) */}
-        <aside className="hidden lg:sticky lg:top-20 lg:block lg:col-span-4">
-          <div className="overflow-hidden rounded-xl border border-[#E6DDD8] bg-white dark:border-[#31262A] dark:bg-[#1A1416]">
+        <aside className="hidden lg:sticky lg:top-8 lg:block lg:col-span-4">
+          <div className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] shadow-[0_10px_28px_-16px_rgba(21,66,78,0.2)] dark:border-[#274B58] dark:bg-[#18333D]">
             <div
               aria-hidden="true"
-              className="h-1 w-full bg-gradient-to-r from-[#8E1515] via-[#B91C1C] to-[#D4A017]"
+              className="h-1.5 w-full bg-gradient-to-r from-[#63BAC9] via-[#9AD4DE] to-[#D87EA7]"
             />
             <div className="p-6">
-              <p className="text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
+              <p className="text-xs font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
                 Hasil Perhitungan Otomatis
               </p>
 
               <div className="mt-2 flex items-baseline gap-2">
                 <span
                   data-testid="live-final-score"
-                  className="font-mono text-5xl font-bold tracking-tight text-[#B91C1C] tabular-nums dark:text-[#E5B53B]"
+                  className="font-mono text-5xl font-bold tracking-tight text-[#15424E] tabular-nums dark:text-[#EAF6F8]"
                 >
                   {formatScore(scoring.finalScore)}
                 </span>
-                <span className="font-mono text-sm text-[#625655] tabular-nums dark:text-[#B6A9A6]">
+                <span className="font-mono text-sm text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
                   / {formatScore(rubric.scaleMax)}
                 </span>
               </div>
@@ -796,13 +828,16 @@ export function RubricFiller({
               <div className="mt-2 flex items-center justify-between gap-2 text-sm">
                 <span
                   data-testid="live-grade-label"
-                  className={`font-semibold ${GRADE_TONE_CLASSES[scoring.gradeTone] || 'text-[#1B1314] dark:text-[#F5F1EE]'}`}
+                  className={`font-semibold ${GRADE_TONE_CLASSES[scoring.gradeTone] || 'text-[#15424E] dark:text-[#EAF6F8]'}`}
                 >
                   Predikat {scoring.gradeLetter} · {scoring.gradeLabel}
                 </span>
               </div>
 
-              <p className="mt-1 text-xs text-[#625655] dark:text-[#B6A9A6]">
+              <p className="mt-1 text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                Total skor mentah: <strong className="font-mono text-[#15424E] dark:text-[#EAF6F8]">{formatScore(scoring.rawScore)}</strong> / {formatScore(scoring.maxPossibleScore)}
+              </p>
+              <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                 {scoring.passed
                   ? `Memenuhi batas minimal (${formatScore(rubric.passingScore)})`
                   : `Di bawah batas minimal (${formatScore(rubric.passingScore)})`}
@@ -810,58 +845,92 @@ export function RubricFiller({
 
               {/* Completion Bar */}
               <div className="mt-5">
-                <div className="flex justify-between text-xs text-[#625655] dark:text-[#B6A9A6]">
+                <div className="flex justify-between text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                   <span>Kelengkapan pengisian</span>
-                  <span className="font-mono font-medium tabular-nums">
+                  <span className="font-mono font-semibold tabular-nums">
                     {scoring.answeredItems}/{scoring.totalItems} ({progressPct}%)
                   </span>
                 </div>
-                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#EFE7E3] dark:bg-[#2A2023]">
-                  <div
-                    className="h-full rounded-full bg-gradient-to-r from-[#B91C1C] to-[#D4A017] transition-all duration-200"
-                    style={{ width: `${progressPct}%` }}
+                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#CCE5EB] dark:bg-[#0F2026]">
+                  <motion.div
+                    initial={false}
+                    animate={{ width: `${progressPct}%` }}
+                    transition={{ type: 'spring', stiffness: 260, damping: 28 }}
+                    className="h-full rounded-full bg-gradient-to-r from-[#63BAC9] to-[#D87EA7]"
                   />
                 </div>
               </div>
 
               {/* Per-component Breakdown */}
-              <div className="mt-6 space-y-2.5 border-t border-[#E6DDD8] pt-4 dark:border-[#31262A]">
-                <p className="text-xs font-semibold text-[#625655] dark:text-[#B6A9A6]">
-                  Rincian Komponen
+              <div className="mt-5 space-y-2.5 border-t border-[#CCE5EB] pt-4 dark:border-[#274B58]">
+                <p className="text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
+                  Rincian Nilai per Bagian
                 </p>
                 {scoring.componentResults.map((c) => (
-                  <div key={c.componentCode} className="space-y-1">
+                  <div key={c.componentCode} className="space-y-0.5">
                     <div className="flex items-baseline justify-between gap-2 text-xs">
-                      <span className="truncate font-medium text-[#1B1314] dark:text-[#F5F1EE]">
+                      <span className="truncate font-semibold text-[#15424E] dark:text-[#EAF6F8]">
                         {c.componentCode}. {c.componentTitle}
                       </span>
-                      <span className="shrink-0 font-mono font-semibold text-[#1B1314] tabular-nums dark:text-[#F5F1EE]">
+                      <span className="shrink-0 font-mono font-bold text-[#B84F80] tabular-nums dark:text-[#EC9BC1]">
                         {formatScore(c.normalizedScore)}
                       </span>
                     </div>
-                    <div className="flex justify-between text-[11px] text-[#7D6E6B] dark:text-[#9C8D8A]">
-                      <span>
-                        {c.answeredCount}/{c.totalCount} butir
-                        {rubric.formulaType === 'weighted_component' && ` · bobot ${formatScore(c.weight)}%`}
-                      </span>
+                    <div className="flex justify-between text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
+                      <span>{c.answeredCount}/{c.totalCount} indikator</span>
                       <span className="font-mono tabular-nums">
-                        {rubric.formulaType === 'weighted_component'
-                          ? `+${formatScore(c.weightedContribution)}`
-                          : `${formatScore(c.rawTotal)}/${formatScore(c.maxTotal)}`}
+                        {formatScore(c.rawTotal)}/{formatScore(c.maxTotal)}
                       </span>
                     </div>
                   </div>
                 ))}
               </div>
 
-              <p className="mt-4 rounded-lg bg-[#FAF7F5] px-3 py-2 font-mono text-[11px] leading-relaxed text-[#625655] tabular-nums dark:bg-[#140F11] dark:text-[#B6A9A6]">
+              {/* Per-indicator Live Tally */}
+              <div className="mt-4 max-h-44 space-y-1.5 overflow-y-auto border-t border-[#CCE5EB] pt-3 dark:border-[#274B58]">
+                <p className="text-[11px] font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
+                  Ringkasan per Indikator
+                </p>
+                {rubric.components.flatMap((comp) =>
+                  comp.items.map((item) => {
+                    const key = getItemScoreKey(item);
+                    const val = scores[key];
+                    return (
+                      <div
+                        key={key}
+                        className="flex items-center justify-between gap-2 text-[11px]"
+                      >
+                        <span className="truncate text-[#4C717B] dark:text-[#9FC2CC]">
+                          <strong className="font-mono text-[#15424E] dark:text-[#EAF6F8]">
+                            {item.code}
+                          </strong>{' '}
+                          {item.indicator.split('\n')[0]}
+                        </span>
+                        <span
+                          className={`shrink-0 font-mono font-semibold tabular-nums ${
+                            val !== undefined
+                              ? 'text-[#287D8D] dark:text-[#7CD0DE]'
+                              : 'text-[#89A7B0] dark:text-[#5F838E]'
+                          }`}
+                        >
+                          {val !== undefined ? `${formatScore(val)}/${formatScore(item.maxScore)}` : '—'}
+                        </span>
+                      </div>
+                    );
+                  }),
+                )}
+              </div>
+
+              <p className="mt-4 rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-[#4C717B] tabular-nums dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
                 {scoring.formulaSummary}
               </p>
 
-              <button
+              <motion.button
+                whileHover={{ y: -1 }}
+                whileTap={{ scale: 0.96 }}
                 type="submit"
                 disabled={submitting}
-                className="mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#B91C1C] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#8E1515] disabled:opacity-60 dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]"
+                className="mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] disabled:opacity-60"
               >
                 {submitting ? (
                   <>
@@ -874,10 +943,10 @@ export function RubricFiller({
                     Simpan & Buat Laporan
                   </>
                 )}
-              </button>
+              </motion.button>
 
               {!user && (
-                <p className="mt-2.5 text-center text-xs text-[#625655] dark:text-[#B6A9A6]">
+                <p className="mt-2.5 text-center text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                   Saat menyimpan, Anda akan diminta masuk dengan akun Google agar arsip tersimpan aman.
                 </p>
               )}
@@ -886,24 +955,25 @@ export function RubricFiller({
         </aside>
       </div>
 
-      {/* Compact Mobile Bottom Action Strip (<= 64px height) */}
-      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#E6DDD8] bg-white/95 px-4 py-2.5 backdrop-blur-md dark:border-[#31262A] dark:bg-[#161012]/95 lg:hidden">
+      {/* Compact Mobile Bottom Action Strip */}
+      <div className="fixed inset-x-0 bottom-0 z-30 border-t border-[#CCE5EB] bg-white/95 px-4 py-2.5 backdrop-blur-md dark:border-[#274B58] dark:bg-[#0F2026]/95 lg:hidden">
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <div className="min-w-0">
-            <p className="text-[11px] text-[#625655] dark:text-[#B6A9A6]">
-              Nilai Akhir · {scoring.gradeLetter}
+            <p className="text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
+              Nilai Akhir · {scoring.gradeLetter} ({scoring.answeredItems}/{scoring.totalItems})
             </p>
-            <p className="font-mono text-lg font-bold leading-tight text-[#B91C1C] tabular-nums dark:text-[#E5B53B]">
+            <p className="font-mono text-lg font-bold leading-tight text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
               {formatScore(scoring.finalScore)}{' '}
-              <span className="text-xs font-normal text-[#625655] dark:text-[#B6A9A6]">
+              <span className="text-xs font-normal text-[#4C717B] dark:text-[#9FC2CC]">
                 / {formatScore(rubric.scaleMax)}
               </span>
             </p>
           </div>
-          <button
+          <motion.button
+            whileTap={{ scale: 0.95 }}
             type="submit"
             disabled={submitting}
-            className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-lg bg-[#B91C1C] px-4 py-2 text-sm font-semibold text-white whitespace-nowrap hover:bg-[#8E1515] disabled:opacity-60 dark:bg-[#DC2626]"
+            className="inline-flex min-h-[42px] shrink-0 items-center gap-2 rounded-xl bg-[#D87EA7] px-4 py-2 text-sm font-semibold text-white whitespace-nowrap shadow-sm hover:bg-[#C46390] disabled:opacity-60"
           >
             {submitting ? (
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -911,7 +981,7 @@ export function RubricFiller({
               <Save className="h-4 w-4" />
             )}
             Simpan Laporan
-          </button>
+          </motion.button>
         </div>
       </div>
     </form>

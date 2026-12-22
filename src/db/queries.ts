@@ -8,14 +8,20 @@ import {
   submissions,
   users,
 } from './schema.js';
-import { SEED_RUBRICS } from './seedData.js';
+import {
+  HMPGSD_GRADE_THRESHOLDS,
+  LEGACY_DEMO_RUBRIC_CODES,
+  SEED_RUBRICS,
+} from './seedData.js';
 import {
   buildSubmissionCode,
   calculateRubricScore,
+  calculateSupervisorAverages,
 } from '../lib/scoring.js';
 import type {
   AuthUserProfile,
   FormulaType,
+  GradeThreshold,
   ItemInputType,
   Rubric,
   RubricComponent,
@@ -23,6 +29,7 @@ import type {
   SubmissionAttachment,
   SubmissionDetail,
   SubmissionSummary,
+  SupervisorRecap,
 } from '../lib/types.js';
 
 const ADMIN_EMAILS = new Set<string>([
@@ -431,18 +438,102 @@ export async function deleteRubric(id: number): Promise<void> {
   }
 }
 
+let hmpgsdSeedChecked = false;
+
 export async function ensureSeedRubrics(): Promise<number> {
+  if (hmpgsdSeedChecked) return 0;
   try {
-    const existing = await db.select({ count: sql<number>`count(*)::int` }).from(rubrics);
-    if ((existing[0]?.count ?? 0) > 0) {
-      return 0;
+    const existingRows = await db
+      .select({
+        id: rubrics.id,
+        code: rubrics.code,
+        isActive: rubrics.isActive,
+        gradeThresholds: rubrics.gradeThresholds,
+      })
+      .from(rubrics);
+
+    const existingByCode = new Map<
+      string,
+      { id: number; code: string; isActive: boolean; gradeThresholds: GradeThreshold[] }
+    >();
+    for (const row of existingRows) {
+      existingByCode.set(row.code.trim().toUpperCase(), row);
     }
-    let count = 0;
+
+    const legacySet = new Set(LEGACY_DEMO_RUBRIC_CODES.map((c) => c.trim().toUpperCase()));
+    const hasLegacyRows = existingRows.some((r) => legacySet.has(r.code.trim().toUpperCase()));
+
+    let changed = 0;
+
+    // 1. Insert missing official PDF rubrics; when transitioning from legacy demos,
+    //    also refresh overlapping OPREC-* rubrics in-place with exact PDF indicators.
+    //    For already-migrated OPREC-* rubrics, upgrade gradeThresholds to strict PDF rules (>)
+    //    without touching any admin edits to indicators.
     for (const draft of SEED_RUBRICS) {
-      await createRubric(draft, null);
-      count++;
+      const normalizedCode = draft.code.trim().toUpperCase();
+      const existing = existingByCode.get(normalizedCode);
+      if (!existing) {
+        try {
+          const created = await createRubric(draft, null);
+          existingByCode.set(normalizedCode, {
+            id: created.id,
+            code: created.code,
+            isActive: created.isActive,
+            gradeThresholds: created.gradeThresholds,
+          });
+          changed++;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (!msg.includes('sudah digunakan')) {
+            throw err;
+          }
+        }
+      } else if (hasLegacyRows) {
+        await updateRubric(existing.id, draft);
+        changed++;
+      } else {
+        const needsStrictUpgrade =
+          Array.isArray(existing.gradeThresholds) &&
+          existing.gradeThresholds.some((t) => t.minScore > 0 && t.exclusiveMin !== true) &&
+          existing.gradeThresholds.length === HMPGSD_GRADE_THRESHOLDS.length;
+        if (needsStrictUpgrade) {
+          await db
+            .update(rubrics)
+            .set({
+              gradeThresholds: HMPGSD_GRADE_THRESHOLDS.map((t) => ({ ...t })),
+              updatedAt: new Date(),
+            })
+            .where(eq(rubrics.id, existing.id));
+          changed++;
+        }
+      }
     }
-    return count;
+
+    // 2. Remove legacy demo rubrics if unused; if referenced by existing submissions,
+    //    safely deactivate them so database history and FK integrity remain intact.
+    if (hasLegacyRows) {
+      for (const row of existingRows) {
+        if (!legacySet.has(row.code.trim().toUpperCase())) continue;
+        const [refCountRow] = await db
+          .select({ count: sql<number>`count(*)::int` })
+          .from(submissions)
+          .where(eq(submissions.rubricId, row.id));
+        const refCount = refCountRow?.count ?? 0;
+        if (refCount === 0) {
+          await db.delete(rubrics).where(eq(rubrics.id, row.id));
+          changed++;
+        } else if (row.isActive) {
+          await db
+            .update(rubrics)
+            .set({ isActive: false, updatedAt: new Date() })
+            .where(eq(rubrics.id, row.id));
+          changed++;
+        }
+      }
+    }
+
+    hmpgsdSeedChecked = true;
+    return changed;
   } catch (error) {
     console.error('Seed rubrics failed:', error);
     return 0;
@@ -647,6 +738,15 @@ export async function getSubmissionById(
       .where(eq(submissionAttachments.submissionId, row.id))
       .orderBy(asc(submissionAttachments.id));
 
+    // Build automatic multi-supervisor recap for this same rubricId + committeeName
+    const recaps = await listSupervisorRecaps({
+      userId,
+      isAdmin,
+      rubricId: row.rubricId,
+      committeeName: row.committeeName,
+    });
+    const supervisorRecap = recaps[0] ?? null;
+
     return {
       id: row.id,
       submissionCode: row.submissionCode,
@@ -677,6 +777,7 @@ export async function getSubmissionById(
         caption: a.caption,
         createdAt: a.createdAt.toISOString(),
       })),
+      supervisorRecap,
       createdAt: row.createdAt.toISOString(),
     };
   } catch (error) {
@@ -742,5 +843,68 @@ export async function getPublicStats(): Promise<{
   } catch (error) {
     console.error('Database getPublicStats failed:', error);
     return { totalRubrics: 0, totalSubmissions: 0, totalIndicators: 0 };
+  }
+}
+
+export async function listSupervisorRecaps(options: {
+  userId: number;
+  isAdmin: boolean;
+  rubricId?: number;
+  committeeName?: string;
+}): Promise<SupervisorRecap[]> {
+  try {
+    const conditions = [];
+    if (options.rubricId && Number.isInteger(options.rubricId)) {
+      conditions.push(eq(submissions.rubricId, options.rubricId));
+    }
+
+    const query = db
+      .select({
+        id: submissions.id,
+        submissionCode: submissions.submissionCode,
+        rubricId: submissions.rubricId,
+        rubricSnapshot: submissions.rubricSnapshot,
+        submittedByUserId: submissions.submittedByUserId,
+        assessorName: submissions.assessorName,
+        assessmentDate: submissions.assessmentDate,
+        committeeName: submissions.committeeName,
+        finalScore: submissions.finalScore,
+        gradeLetter: submissions.gradeLetter,
+        gradeLabel: submissions.gradeLabel,
+      })
+      .from(submissions);
+
+    const rawRows =
+      conditions.length > 0
+        ? await query.where(and(...conditions)).orderBy(asc(submissions.createdAt))
+        : await query.orderBy(asc(submissions.createdAt));
+
+    const targetCommittee = options.committeeName?.trim().toLowerCase();
+    const filtered = targetCommittee
+      ? rawRows.filter((r) => (r.committeeName.trim() || 'umum').toLowerCase() === targetCommittee)
+      : rawRows;
+
+    return calculateSupervisorAverages(
+      filtered.map((row) => ({
+        id: row.id,
+        submissionCode: row.submissionCode,
+        rubricId: row.rubricId,
+        rubricCode: row.rubricSnapshot?.code || '-',
+        rubricTitle: row.rubricSnapshot?.title || 'Rubrik',
+        committeeName: row.committeeName || 'Umum',
+        assessorName: row.assessorName,
+        assessmentDate: row.assessmentDate,
+        finalScore: row.finalScore,
+        scaleMax: row.rubricSnapshot?.scaleMax ?? 100,
+        passingScore: row.rubricSnapshot?.passingScore ?? 70,
+        gradeThresholds: row.rubricSnapshot?.gradeThresholds ?? HMPGSD_GRADE_THRESHOLDS,
+        gradeLetter: row.gradeLetter,
+        gradeLabel: row.gradeLabel,
+        canOpen: options.isAdmin || row.submittedByUserId === options.userId,
+      })),
+    );
+  } catch (error) {
+    console.error('Database listSupervisorRecaps failed:', error);
+    throw new Error('Gagal memuat rekap rata-rata Nilai Akhir pengawas.', { cause: error });
   }
 }

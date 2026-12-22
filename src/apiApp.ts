@@ -13,6 +13,7 @@ import {
   getSubmissionById,
   listRubrics,
   listSubmissions,
+  listSupervisorRecaps,
   updateRubric,
 } from './db/queries.js';
 import { validateRubricDraft } from './lib/scoring.js';
@@ -29,6 +30,7 @@ const gradeThresholdSchema = z.object({
   label: z.string().trim().min(1).max(60),
   letter: z.string().trim().min(1).max(6),
   minScore: z.number().finite().min(0).max(1000),
+  exclusiveMin: z.boolean().optional(),
   tone: z.enum(['emerald', 'sky', 'amber', 'rose']),
 });
 
@@ -177,10 +179,10 @@ apiApp.get('/api/rubrics', async (req, res) => {
   }
   try {
     const includeInactive = req.query['all'] === '1';
-    let rows = await listRubrics(includeInactive);
-    if (rows.length === 0) {
-      await ensureSeedRubrics();
-      rows = await listRubrics(includeInactive);
+    const seededCount = await ensureSeedRubrics();
+    const rows = await listRubrics(includeInactive);
+    if (seededCount > 0) {
+      console.log(`Seeded ${seededCount} HMPGSD rubric templates.`);
     }
     res.json({ rubrics: rows });
   } catch (error) {
@@ -370,6 +372,33 @@ apiApp.post('/api/submissions', requireAuth, async (req: AuthRequest, res) => {
         ? 400
         : 500;
     res.status(status).json({ error: msg });
+  }
+});
+
+// Multi-supervisor average recap ("Nilai Akhir = Σ Nilai dari setiap pengawas ÷ Σ Pengawas")
+apiApp.get('/api/submissions/recap', requireAuth, async (req: AuthRequest, res) => {
+  try {
+    const profile = await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? '',
+      req.user!.name ?? '',
+    );
+    const rubricIdRaw = typeof req.query['rubricId'] === 'string' ? req.query['rubricId'] : undefined;
+    const rubricId = rubricIdRaw && /^\d+$/.test(rubricIdRaw) ? Number(rubricIdRaw) : undefined;
+    const committeeName =
+      typeof req.query['committeeName'] === 'string' ? req.query['committeeName'] : undefined;
+
+    const recaps = await listSupervisorRecaps({
+      userId: profile.id,
+      isAdmin: profile.role === 'admin',
+      rubricId,
+      committeeName,
+    });
+    res.json({ recaps });
+  } catch (error) {
+    const msg =
+      error instanceof Error ? error.message : 'Gagal memuat rekap rata-rata Nilai Akhir pengawas.';
+    res.status(500).json({ error: msg });
   }
 });
 

@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
+import { motion } from 'motion/react';
 import {
   Download,
   Eye,
   FileSearch,
   Loader2,
+  LogIn,
   Paperclip,
   Search,
-  LogIn,
 } from 'lucide-react';
 import { authFetch } from '../lib/firebase.ts';
 import { formatDateId, formatScore } from '../lib/scoring.ts';
@@ -16,6 +17,7 @@ import type {
   Rubric,
   SubmissionDetail,
   SubmissionSummary,
+  SupervisorRecap,
 } from '../lib/types.ts';
 
 interface ArchiveListProps {
@@ -34,6 +36,7 @@ export function ArchiveList({
   onStartNew,
 }: ArchiveListProps) {
   const [items, setItems] = useState<SubmissionSummary[]>([]);
+  const [recaps, setRecaps] = useState<SupervisorRecap[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
@@ -44,6 +47,7 @@ export function ArchiveList({
   useEffect(() => {
     if (!user) {
       setItems([]);
+      setRecaps([]);
       return;
     }
     let cancelled = false;
@@ -55,13 +59,23 @@ export function ArchiveList({
         if (search.trim()) params.set('q', search.trim());
         if (rubricFilter !== 'all') params.set('rubricId', rubricFilter);
         const query = params.toString();
-        const res = await authFetch(`/api/submissions${query ? `?${query}` : ''}`);
+
+        const recapParams = new URLSearchParams();
+        if (rubricFilter !== 'all') recapParams.set('rubricId', rubricFilter);
+        const recapQuery = recapParams.toString();
+
+        const [res, recapRes] = await Promise.all([
+          authFetch(`/api/submissions${query ? `?${query}` : ''}`),
+          authFetch(`/api/submissions/recap${recapQuery ? `?${recapQuery}` : ''}`),
+        ]);
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error || 'Gagal memuat arsip laporan.');
         }
+        const recapData = recapRes.ok ? await recapRes.json() : { recaps: [] };
         if (!cancelled) {
           setItems(data.submissions || []);
+          setRecaps(Array.isArray(recapData.recaps) ? recapData.recaps : []);
         }
       } catch (err) {
         if (!cancelled) {
@@ -115,24 +129,26 @@ export function ArchiveList({
 
   if (!user) {
     return (
-      <div className="mx-auto max-w-xl rounded-xl border border-[#E6DDD8] bg-white px-6 py-12 text-center dark:border-[#31262A] dark:bg-[#1A1416]">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#2D1416] dark:text-[#F87171]">
+      <div className="mx-auto max-w-xl rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#63BAC9] text-white shadow-sm">
           <FileSearch className="h-6 w-6" />
         </div>
-        <h1 className="mt-4 text-xl font-bold text-[#1B1314] dark:text-[#F5F1EE]">
+        <h1 className="mt-4 font-serif-display text-2xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
           Masuk untuk Melihat Arsip Laporan
         </h1>
-        <p className="mt-2 text-sm leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
-          Hasil pengawasan yang telah Anda isi dan tanda tangani disimpan dengan aman di database. Masuk dengan akun Google untuk mencari, membuka, atau mengunduh ulang PDF laporan.
+        <p className="mt-2 text-sm leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
+          Hasil pengawasan yang telah Anda isi dan tanda tangani disimpan aman di database. Masuk dengan akun Google untuk mencari, membuka, atau mengunduh ulang PDF laporan.
         </p>
-        <button
+        <motion.button
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.96 }}
           type="button"
           onClick={() => void onSignIn()}
-          className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#B91C1C] px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#8E1515] dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]"
+          className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390]"
         >
           <LogIn className="h-4 w-4" />
           Masuk dengan Google
-        </button>
+        </motion.button>
       </div>
     );
   }
@@ -141,28 +157,30 @@ export function ArchiveList({
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight text-[#1B1314] dark:text-[#F5F1EE] sm:text-3xl">
+          <h1 className="font-serif-display text-3xl font-bold tracking-tight text-[#15424E] dark:text-[#EAF6F8]">
             Arsip Hasil Pengawasan
           </h1>
-          <p className="mt-1 text-sm text-[#625655] dark:text-[#B6A9A6]">
+          <p className="mt-1.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
             {user.role === 'admin'
-              ? 'Menampilkan seluruh hasil pengawasan dari semua pengawas.'
+              ? 'Menampilkan seluruh hasil pengawasan dari semua pengawas HMPGSD XIII.'
               : 'Menampilkan seluruh hasil pengawasan yang Anda kirimkan.'}
           </p>
         </div>
-        <button
+        <motion.button
+          whileHover={{ y: -1 }}
+          whileTap={{ scale: 0.96 }}
           type="button"
           onClick={onStartNew}
-          className="inline-flex min-h-[40px] items-center justify-center rounded-lg bg-[#B91C1C] px-5 py-2 text-sm font-semibold text-white transition-colors hover:bg-[#8E1515] whitespace-nowrap shrink-0 dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]"
+          className="inline-flex min-h-[42px] items-center justify-center rounded-xl bg-[#D87EA7] px-5 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] whitespace-nowrap shrink-0"
         >
           Isi Rubrik Baru
-        </button>
+        </motion.button>
       </div>
 
       {/* Search & Filter Toolbar */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#8A7D7B] dark:text-[#9C8D8A]" />
+          <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7FA2AD]" />
           <label htmlFor="archive-search" className="sr-only">
             Cari arsip berdasarkan nama, NIM, kegiatan, atau kode laporan
           </label>
@@ -171,11 +189,11 @@ export function ArchiveList({
             type="search"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama pengawas, NIM, kepanitiaan, atau kode laporan..."
-            className="w-full rounded-lg border border-[#E6DDD8] bg-white py-2.5 pl-10 pr-4 text-sm text-[#1B1314] placeholder:text-[#9B8C8A] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#1A1416] dark:text-[#F5F1EE] dark:placeholder:text-[#7D6E6B] dark:focus:border-[#E5B53B] dark:focus:ring-[#E5B53B]/20"
+            placeholder="Cari nama pengawas, NIM, kegiatan, atau kode laporan..."
+            className="w-full rounded-xl border border-[#CCE5EB] bg-white py-2.5 pl-11 pr-4 text-sm text-[#15424E] placeholder:text-[#7FA2AD] transition-colors focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:placeholder:text-[#6B909B]"
           />
         </div>
-        <div className="sm:w-64">
+        <div className="sm:w-72">
           <label htmlFor="archive-rubric-filter" className="sr-only">
             Filter jenis rubrik
           </label>
@@ -183,12 +201,12 @@ export function ArchiveList({
             id="archive-rubric-filter"
             value={rubricFilter}
             onChange={(e) => setRubricFilter(e.target.value)}
-            className="w-full rounded-lg border border-[#E6DDD8] bg-white px-3.5 py-2.5 text-sm text-[#1B1314] focus:border-[#B91C1C] focus:outline-none focus:ring-2 focus:ring-[#B91C1C]/15 dark:border-[#31262A] dark:bg-[#1A1416] dark:text-[#F5F1EE] dark:focus:border-[#E5B53B]"
+            className="w-full rounded-xl border border-[#CCE5EB] bg-white px-3.5 py-2.5 text-sm text-[#15424E] focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8]"
           >
-            <option value="all">Semua Jenis Rubrik</option>
+            <option value="all">Semua Kegiatan & Jabatan</option>
             {rubrics.map((r) => (
               <option key={r.id} value={String(r.id)}>
-                {r.code} — {r.title}
+                {r.category} — {r.title}
               </option>
             ))}
           </select>
@@ -196,103 +214,193 @@ export function ArchiveList({
       </div>
 
       {error && (
-        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#B91C1C] dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-200">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200">
           {error}
         </div>
       )}
 
+      {!loading && recaps.length > 0 && (
+        <section
+          aria-labelledby="recap-heading"
+          className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] p-5 dark:border-[#274B58] dark:bg-[#18333D]"
+        >
+          <div className="mb-4 flex flex-col justify-between gap-1 sm:flex-row sm:items-end">
+            <div>
+              <h2
+                id="recap-heading"
+                className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]"
+              >
+                Rekap Nilai Akhir (Rata-Rata Pengawas)
+              </h2>
+              <p className="text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                Dihitung otomatis dengan rumus PDF: Σ Nilai dari setiap pengawas ÷ Σ Pengawas. Klik kartu untuk memfilter arsip.
+              </p>
+            </div>
+            {rubricFilter !== 'all' && (
+              <button
+                type="button"
+                onClick={() => setRubricFilter('all')}
+                className="self-start text-xs font-semibold text-[#287D8D] underline underline-offset-2 hover:text-[#15424E] sm:self-auto dark:text-[#7CD0DE]"
+              >
+                Tampilkan semua jabatan
+              </button>
+            )}
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {recaps.map((recap, idx) => {
+              const isSelected = rubricFilter === String(recap.rubricId);
+              const accentClass = idx % 2 === 0 ? 'bg-[#63BAC9]' : 'bg-[#D87EA7]';
+              return (
+                <button
+                  key={`${recap.rubricId}-${recap.committeeName}`}
+                  type="button"
+                  onClick={() =>
+                    setRubricFilter(isSelected ? 'all' : String(recap.rubricId))
+                  }
+                  className={`group overflow-hidden rounded-xl border text-left transition-all hover:-translate-y-0.5 hover:shadow-sm ${
+                    isSelected
+                      ? 'border-[#D87EA7] bg-white ring-2 ring-[#D87EA7]/25 dark:border-[#D87EA7] dark:bg-[#0F2026]'
+                      : 'border-[#CCE5EB] bg-white dark:border-[#274B58] dark:bg-[#0F2026]'
+                  }`}
+                >
+                  <div className={`h-1 w-full ${accentClass}`} aria-hidden="true" />
+                  <div className="p-4">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-mono text-[11px] font-semibold text-[#287D8D] dark:text-[#7CD0DE]">
+                          {recap.rubricCode} · {recap.supervisorCount} pengawas
+                        </p>
+                        <h3 className="mt-0.5 truncate text-sm font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                          {recap.rubricTitle}
+                        </h3>
+                        <p className="truncate text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                          {recap.committeeName}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        <p className="font-mono text-2xl font-bold leading-none text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
+                          {formatScore(recap.averageScore)}
+                        </p>
+                        <p className="mt-1 text-xs font-semibold text-[#C46390] dark:text-[#E69EC0]">
+                          {recap.gradeLetter} · {recap.gradeLabel}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="mt-3 rounded-lg bg-[#EFF9FB] px-2.5 py-1.5 font-mono text-[11px] text-[#4C717B] tabular-nums dark:bg-[#18333D] dark:text-[#9FC2CC]">
+                      {recap.formulaText}
+                    </p>
+                    {recap.entries.length > 0 && (
+                      <p className="mt-2 line-clamp-2 text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
+                        {recap.entries
+                          .map((e) => `${e.assessorName}: ${formatScore(e.finalScore)}`)
+                          .join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
       {loading ? (
-        <div className="space-y-3 rounded-xl border border-[#E6DDD8] bg-white p-5 dark:border-[#31262A] dark:bg-[#1A1416]">
+        <div className="space-y-3 rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] p-5 dark:border-[#274B58] dark:bg-[#18333D]">
           {[1, 2, 3].map((i) => (
-            <div key={i} className="h-14 animate-pulse rounded-lg bg-[#EFE7E3] dark:bg-[#2A2023]" />
+            <div key={i} className="h-14 animate-pulse rounded-xl bg-[#D9ECF0] dark:bg-[#0F2026]" />
           ))}
         </div>
       ) : items.length === 0 ? (
-        <div className="rounded-xl border border-[#E6DDD8] bg-white px-6 py-12 text-center dark:border-[#31262A] dark:bg-[#1A1416]">
-          <p className="text-base font-semibold text-[#1B1314] dark:text-[#F5F1EE]">
+        <div className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
+          <p className="text-base font-semibold text-[#15424E] dark:text-[#EAF6F8]">
             {search.trim() || rubricFilter !== 'all'
               ? 'Tidak ada laporan yang sesuai dengan pencarian.'
               : 'Belum ada hasil pengawasan yang diarsipkan.'}
           </p>
-          <p className="mt-1 text-sm text-[#625655] dark:text-[#B6A9A6]">
+          <p className="mt-1 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
             {search.trim() || rubricFilter !== 'all'
               ? 'Coba ubah kata kunci atau pilih filter semua rubrik.'
-              : 'Mulai dengan memilih rubrik dan mengisi penilaian pertama Anda.'}
+              : 'Mulai dengan memilih kegiatan, jabatan panitia, lalu isi penilaian pertama Anda.'}
           </p>
           {!search.trim() && rubricFilter === 'all' && (
-            <button
+            <motion.button
+              whileTap={{ scale: 0.96 }}
               type="button"
               onClick={onStartNew}
-              className="mt-5 inline-flex min-h-[40px] items-center rounded-lg bg-[#B91C1C] px-5 py-2 text-sm font-semibold text-white hover:bg-[#8E1515]"
+              className="mt-5 inline-flex min-h-[40px] items-center rounded-xl bg-[#D87EA7] px-5 py-2 text-sm font-semibold text-white hover:bg-[#C46390]"
             >
               Mulai Isi Rubrik
-            </button>
+            </motion.button>
           )}
         </div>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-[#E6DDD8] bg-white dark:border-[#31262A] dark:bg-[#1A1416]">
+        <div className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-white dark:border-[#274B58] dark:bg-[#132830]">
+          <div className="h-1 w-full bg-gradient-to-r from-[#63BAC9] to-[#D87EA7]" aria-hidden="true" />
           <div className="hidden overflow-x-auto md:block">
             <table className="w-full border-collapse text-left text-sm">
-              <thead className="border-b border-[#E6DDD8] bg-[#FAF7F5] text-xs font-semibold text-[#625655] dark:border-[#31262A] dark:bg-[#140F11] dark:text-[#B6A9A6]">
+              <thead className="border-b border-[#D9ECF0] bg-[#EFF9FB] text-xs font-semibold text-[#4C717B] dark:border-[#23434E] dark:bg-[#18333D] dark:text-[#9FC2CC]">
                 <tr>
                   <th className="px-5 py-3">Kode & Tanggal</th>
                   <th className="px-5 py-3">Pengawas</th>
-                  <th className="px-5 py-3">Rubrik & Kepanitiaan</th>
+                  <th className="px-5 py-3">Kegiatan & Jabatan</th>
                   <th className="px-5 py-3 text-right">Nilai Akhir</th>
                   <th className="px-5 py-3 text-right">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-[#EFE7E3] dark:divide-[#2A2023]">
+              <tbody className="divide-y divide-[#D9ECF0] dark:divide-[#23434E]">
                 {items.map((item) => (
                   <tr
                     key={item.id}
-                    className="transition-colors hover:bg-[#FAF7F5] dark:hover:bg-[#221A1D]"
+                    className="transition-colors hover:bg-[#EFF9FB]/70 dark:hover:bg-[#18333D]/70"
                   >
                     <td className="px-5 py-3.5">
-                      <p className="font-mono text-xs font-semibold text-[#B91C1C] tabular-nums dark:text-[#E5B53B]">
+                      <p className="font-mono text-xs font-semibold text-[#287D8D] tabular-nums dark:text-[#7CD0DE]">
                         {item.submissionCode}
                       </p>
-                      <p className="mt-0.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
+                      <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                         {formatDateId(item.assessmentDate)}
                       </p>
                     </td>
                     <td className="px-5 py-3.5">
-                      <p className="font-semibold text-[#1B1314] dark:text-[#F5F1EE]">
+                      <p className="font-semibold text-[#15424E] dark:text-[#EAF6F8]">
                         {item.assessorName}
                       </p>
-                      <p className="mt-0.5 font-mono text-xs text-[#625655] tabular-nums dark:text-[#B6A9A6]">
+                      <p className="mt-0.5 font-mono text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
                         {item.assessorNim}
                       </p>
                     </td>
                     <td className="px-5 py-3.5">
-                      <p className="font-medium text-[#1B1314] dark:text-[#F5F1EE]">
-                        {item.committeeName || '-'}
+                      <p className="font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                        {item.rubricTitle}
                       </p>
-                      <p className="mt-0.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
-                        {item.rubricCode} · {item.attachmentCount > 0 && (
-                          <span className="inline-flex items-center gap-0.5">
-                            <Paperclip className="h-3 w-3" />
-                            {item.attachmentCount} file ·{' '}
+                      <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                        {item.committeeName || item.rubricCode}
+                        {item.attachmentCount > 0 && (
+                          <span className="ml-1.5 inline-flex items-center gap-0.5">
+                            · <Paperclip className="h-3 w-3" />
+                            {item.attachmentCount} file
                           </span>
                         )}
+                        <span className="mx-1.5" aria-hidden="true">·</span>
                         {item.passed ? 'Memenuhi standar' : 'Perlu tindak lanjut'}
                       </p>
                     </td>
                     <td className="px-5 py-3.5 text-right">
-                      <p className="font-mono text-base font-bold text-[#1B1314] tabular-nums dark:text-[#F5F1EE]">
+                      <p className="font-mono text-base font-bold text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
                         {formatScore(item.finalScore)}
                       </p>
-                      <p className="text-xs text-[#625655] dark:text-[#B6A9A6]">
+                      <p className="text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                         {item.gradeLetter} · {item.gradeLabel}
                       </p>
                     </td>
                     <td className="px-5 py-3.5 text-right">
                       <div className="inline-flex items-center gap-1.5">
-                        <button
+                        <motion.button
+                          whileTap={{ scale: 0.95 }}
                           type="button"
                           onClick={() => void handleOpen(item.id)}
                           disabled={openingId === item.id}
-                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md border border-[#E6DDD8] bg-white px-3 py-1.5 text-xs font-medium text-[#1B1314] hover:bg-[#FAF7F5] dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#F5F1EE] dark:hover:bg-[#2A2023]"
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-[#15424E] hover:bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:hover:bg-[#18333D]"
                         >
                           {openingId === item.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -300,12 +408,13 @@ export function ArchiveList({
                             <Eye className="h-3.5 w-3.5" />
                           )}
                           Lihat
-                        </button>
-                        <button
+                        </motion.button>
+                        <motion.button
+                          whileTap={{ scale: 0.95 }}
                           type="button"
                           onClick={() => void handlePdf(item.id)}
                           disabled={downloadingId === item.id}
-                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-md bg-[#FEF2F2] px-3 py-1.5 text-xs font-semibold text-[#B91C1C] hover:bg-[#FEE2E2] dark:bg-[#2D1416] dark:text-[#E5B53B] dark:hover:bg-[#3A1B1E]"
+                          className="inline-flex min-h-[34px] items-center gap-1.5 rounded-xl bg-[#D87EA7] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#C46390]"
                         >
                           {downloadingId === item.id ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -313,7 +422,7 @@ export function ArchiveList({
                             <Download className="h-3.5 w-3.5" />
                           )}
                           PDF
-                        </button>
+                        </motion.button>
                       </div>
                     </td>
                   </tr>
@@ -323,29 +432,29 @@ export function ArchiveList({
           </div>
 
           {/* Mobile Card List */}
-          <div className="divide-y divide-[#EFE7E3] dark:divide-[#2A2023] md:hidden">
+          <div className="divide-y divide-[#D9ECF0] dark:divide-[#23434E] md:hidden">
             {items.map((item) => (
               <div key={item.id} className="space-y-3 p-4">
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-mono text-xs font-semibold text-[#B91C1C] dark:text-[#E5B53B]">
+                    <p className="font-mono text-xs font-semibold text-[#287D8D] dark:text-[#7CD0DE]">
                       {item.submissionCode}
                     </p>
-                    <p className="mt-0.5 truncate text-sm font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-                      {item.committeeName || item.rubricTitle}
+                    <p className="mt-0.5 truncate text-sm font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                      {item.rubricTitle}
                     </p>
-                    <p className="mt-0.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
+                    <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                      {item.committeeName || item.rubricCode} · {formatDateId(item.assessmentDate)}
+                    </p>
+                    <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                       {item.assessorName} · {item.assessorNim}
-                    </p>
-                    <p className="mt-0.5 text-xs text-[#625655] dark:text-[#B6A9A6]">
-                      {item.rubricCode} · {formatDateId(item.assessmentDate)}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">
-                    <p className="font-mono text-lg font-bold text-[#1B1314] tabular-nums dark:text-[#F5F1EE]">
+                    <p className="font-mono text-lg font-bold text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
                       {formatScore(item.finalScore)}
                     </p>
-                    <p className="text-xs text-[#625655] dark:text-[#B6A9A6]">
+                    <p className="text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                       {item.gradeLetter}
                     </p>
                   </div>
@@ -354,7 +463,7 @@ export function ArchiveList({
                   <button
                     type="button"
                     onClick={() => void handleOpen(item.id)}
-                    className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#E6DDD8] bg-white px-3 py-2 text-xs font-semibold text-[#1B1314] dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#F5F1EE]"
+                    className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 text-xs font-semibold text-[#15424E] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8]"
                   >
                     <Eye className="h-3.5 w-3.5" />
                     Lihat Laporan
@@ -362,7 +471,7 @@ export function ArchiveList({
                   <button
                     type="button"
                     onClick={() => void handlePdf(item.id)}
-                    className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-[#B91C1C] px-3 py-2 text-xs font-semibold text-white dark:bg-[#DC2626]"
+                    className="flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#D87EA7] px-3 py-2 text-xs font-semibold text-white hover:bg-[#C46390]"
                   >
                     <Download className="h-3.5 w-3.5" />
                     Unduh PDF

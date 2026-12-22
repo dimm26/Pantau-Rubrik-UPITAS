@@ -198,10 +198,10 @@ export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
   return (
     <div className="space-y-2.5">
       <div
-        className={`relative overflow-hidden rounded-lg border bg-white transition-colors ${
+        className={`relative overflow-hidden rounded-xl border bg-white transition-colors ${
           hasError
-            ? 'border-red-400 ring-2 ring-red-100 dark:border-red-500 dark:ring-red-950/60'
-            : 'border-[#E6DDD8] dark:border-[#4B3A40]'
+            ? 'border-rose-400 ring-2 ring-rose-100 dark:border-rose-500 dark:ring-rose-950/60'
+            : 'border-[#CCE5EB] dark:border-[#274B58]'
         }`}
       >
         <canvas
@@ -216,14 +216,14 @@ export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
         />
         {!hasStroke && (
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="text-sm text-[#8A7D7B]">
+            <span className="text-sm text-[#7FA2AD]">
               Gambar tanda tangan Anda di sini menggunakan jari atau kursor
             </span>
           </div>
         )}
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#625655] dark:text-[#B6A9A6]">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
         <span>
           {hasStroke
             ? 'Tanda tangan tersimpan dan akan disertakan pada dokumen PDF.'
@@ -234,7 +234,7 @@ export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
             type="button"
             onClick={handleUndo}
             disabled={!hasStroke}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[#E6DDD8] bg-white px-3 py-1.5 text-xs font-medium text-[#1B1314] transition-colors hover:bg-[#FAF7F5] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#F5F1EE] dark:hover:bg-[#2A2023]"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-[#15424E] transition-colors hover:bg-[#EFF9FB] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#0F2026]"
           >
             <Undo2 className="h-3.5 w-3.5" />
             Urungkan
@@ -243,7 +243,7 @@ export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
             type="button"
             onClick={handleClear}
             disabled={!hasStroke}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-md border border-[#E6DDD8] bg-white px-3 py-1.5 text-xs font-medium text-[#B91C1C] transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#F87171] dark:hover:bg-red-950/40"
+            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#132830] dark:text-rose-300 dark:hover:bg-rose-950/40"
           >
             <Eraser className="h-3.5 w-3.5" />
             Hapus

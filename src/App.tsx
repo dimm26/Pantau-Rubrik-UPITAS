@@ -1,12 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
-import { motion, MotionConfig } from 'motion/react';
+import { AnimatePresence, motion, MotionConfig } from 'motion/react';
 import {
+  ArrowLeft,
   ArrowRight,
   LogIn,
   LogOut,
   Menu,
   Moon,
+  Plus,
+  Search,
   Sun,
   X,
 } from 'lucide-react';
@@ -16,6 +19,11 @@ import {
   logOut,
   signInWithGoogle,
 } from './lib/firebase.ts';
+import {
+  getPositionMonogram,
+  groupRubricsByEvent,
+  isCoreCommitteePosition,
+} from './lib/events.ts';
 import { RubricFiller } from './components/RubricFiller.tsx';
 import { ArchiveList } from './components/ArchiveList.tsx';
 import { RubricBuilder } from './components/RubricBuilder.tsx';
@@ -23,20 +31,16 @@ import { SubmissionReportView } from './components/SubmissionReportView.tsx';
 import { InteractiveCard } from './components/InteractiveCard.tsx';
 import {
   CountUpNumber,
-  CourtyardShowcase,
-  GedungIsolaShowcase,
-  HeroWordReveal,
-  MagneticButton,
+  HmpgsdEmblemShowcase,
   RevealBlock,
 } from './components/motion/MotionPrimitives.tsx';
 import {
-  FORMULA_LABELS,
   type AuthUserProfile,
   type Rubric,
   type SubmissionDetail,
 } from './lib/types.ts';
 
-type ActiveView = 'beranda' | 'isi' | 'arsip' | 'kelola' | 'laporan';
+type ActiveView = 'beranda' | 'jabatan' | 'isi' | 'arsip' | 'kelola' | 'laporan';
 
 interface PublicStats {
   totalRubrics: number;
@@ -44,8 +48,7 @@ interface PublicStats {
   totalIndicators: number;
 }
 
-const GEDUNG_ISOLA_SRC = '/src/assets/images/upi_gedung_isola_hero_1797865404457.jpg';
-const CAMPUS_COURTYARD_SRC = '/src/assets/images/upi_campus_courtyard_1797865406605.jpg';
+const HMPGSD_LOGO_SRC = '/assets/hmpgsd-logo.png';
 
 export default function App() {
   const [view, setView] = useState<ActiveView>('beranda');
@@ -68,11 +71,17 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
+  // Page 1 (Event) -> Page 2 (Position) -> Page 3 (Rubric Filler) state
+  const [eventSearch, setEventSearch] = useState('');
+  const [eventFilter, setEventFilter] = useState<'semua' | 'utama' | 'lainnya'>('semua');
+  const [selectedEventName, setSelectedEventName] = useState<string>('');
+  const [positionSearch, setPositionSearch] = useState('');
+  const [positionFilter, setPositionFilter] = useState<'semua' | 'inti' | 'divisi'>('semua');
+
   const [selectedRubric, setSelectedRubric] = useState<Rubric | null>(null);
+  const [builderInitialEvent, setBuilderInitialEvent] = useState<string | null>(null);
   const [activeReport, setActiveReport] = useState<SubmissionDetail | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
-  const [heroImgFailed, setHeroImgFailed] = useState(false);
-  const [courtyardImgFailed, setCourtyardImgFailed] = useState(false);
 
   const toggleTheme = () => {
     setIsDark((prev) => {
@@ -116,8 +125,8 @@ export default function App() {
       const list: Rubric[] = rubData.rubrics || [];
       setRubrics(list);
       setSelectedRubric((prev) => {
-        if (!prev) return list.find((r) => r.isActive) || list[0] || null;
-        return list.find((r) => r.id === prev.id) || list.find((r) => r.isActive) || list[0] || null;
+        if (!prev) return null;
+        return list.find((r) => r.id === prev.id) || null;
       });
       const statRes = await fetch('/api/stats');
       if (statRes.ok && (statRes.headers.get('content-type') || '').includes('application/json')) {
@@ -196,20 +205,80 @@ export default function App() {
     showToast('Anda telah keluar dari akun.');
   };
 
+  const activeRubrics = useMemo(() => rubrics.filter((r) => r.isActive), [rubrics]);
+  const eventGroups = useMemo(() => groupRubricsByEvent(activeRubrics), [activeRubrics]);
+  const hasNonCoreEvents = useMemo(
+    () => eventGroups.some((g) => !g.isCore),
+    [eventGroups],
+  );
+
+  const filteredEventGroups = useMemo(() => {
+    const q = eventSearch.trim().toLowerCase();
+    return eventGroups.filter((g) => {
+      if (eventFilter === 'utama' && !g.isCore) return false;
+      if (eventFilter === 'lainnya' && g.isCore) return false;
+      if (!q) return true;
+      return (
+        g.name.toLowerCase().includes(q) ||
+        g.displayName.toLowerCase().includes(q) ||
+        g.description.toLowerCase().includes(q) ||
+        g.rubrics.some((r) => r.title.toLowerCase().includes(q))
+      );
+    });
+  }, [eventGroups, eventSearch, eventFilter]);
+
+  const selectedEventGroup = useMemo(
+    () => eventGroups.find((g) => g.name === selectedEventName) || null,
+    [eventGroups, selectedEventName],
+  );
+
+  const filteredPositions = useMemo(() => {
+    if (!selectedEventGroup) return [];
+    const q = positionSearch.trim().toLowerCase();
+    return selectedEventGroup.rubrics.filter((r) => {
+      const isInti = isCoreCommitteePosition(r.title);
+      if (positionFilter === 'inti' && !isInti) return false;
+      if (positionFilter === 'divisi' && isInti) return false;
+      if (!q) return true;
+      return (
+        r.title.toLowerCase().includes(q) ||
+        r.code.toLowerCase().includes(q) ||
+        r.description.toLowerCase().includes(q)
+      );
+    });
+  }, [selectedEventGroup, positionSearch, positionFilter]);
+
   const navigate = (next: ActiveView) => {
     setMobileMenuOpen(false);
-    if (next === 'isi' && !selectedRubric) {
-      const active = rubrics.find((r) => r.isActive) || rubrics[0];
-      if (active) setSelectedRubric(active);
+    if (next !== 'kelola') setBuilderInitialEvent(null);
+    if (next === 'beranda') {
+      setSelectedEventName('');
+      setPositionSearch('');
+      setPositionFilter('semua');
     }
     setView(next);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openEventPositions = (eventName: string) => {
+    setSelectedEventName(eventName);
+    setPositionSearch('');
+    setPositionFilter('semua');
+    setView('jabatan');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const openFillRubric = (rubric: Rubric) => {
+    setSelectedEventName(rubric.category || '');
     setSelectedRubric(rubric);
     setMobileMenuOpen(false);
     setView('isi');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const openBuilderForEvent = (eventName: string | null) => {
+    setBuilderInitialEvent(eventName);
+    setView('kelola');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -233,564 +302,797 @@ export default function App() {
     showToast('Laporan pengawasan berhasil dihapus.');
   };
 
-  const activeRubrics = rubrics.filter((r) => r.isActive);
   const navItems: Array<{ id: ActiveView; label: string }> = [
-    { id: 'beranda', label: 'Beranda' },
-    { id: 'isi', label: 'Isi Rubrik' },
+    { id: 'beranda', label: 'Jenis Rubrik' },
     { id: 'arsip', label: 'Arsip Laporan' },
     { id: 'kelola', label: 'Kelola Rubrik' },
   ];
 
+  const isHeroExpanded = view === 'beranda';
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="relative flex min-h-screen flex-col bg-[#FAF7F5] text-[#1B1314] transition-colors duration-200 dark:bg-[#110D0E] dark:text-[#F5F1EE]">
-        {/* Static geometric pattern background */}
-        <div
-          aria-hidden="true"
-          className="no-print pointer-events-none fixed inset-0 z-0 overflow-hidden"
-        >
-          <div className="upi-pattern-layer absolute inset-0" />
-        </div>
-
-      {/* Clean 3-Zone Top Navigation Bar */}
-      <header className="no-print sticky top-0 z-40 border-b border-[#E6DDD8] bg-white/90 backdrop-blur-md transition-colors duration-200 dark:border-[#31262A] dark:bg-[#161012]/90">
-        {/* Subtle top crimson & gold heritage hairline */}
-        <div
-          aria-hidden="true"
-          className="h-[2.5px] w-full bg-gradient-to-r from-[#8E1515] via-[#B91C1C] to-[#D4A017]"
-        />
-        <div className="mx-auto flex h-15 max-w-6xl items-center justify-between gap-8 px-4 sm:px-6 lg:px-8">
-          {/* Zone 1: Single-line Brand Wordmark */}
-          <button
-            type="button"
-            onClick={() => navigate('beranda')}
-            className="font-display rounded text-lg font-extrabold tracking-tight text-[#B91C1C] transition-colors hover:text-[#8E1515] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#B8860B] whitespace-nowrap shrink-0 dark:text-[#F87171] dark:hover:text-[#FCA5A5]"
-          >
-            PantauRubrik
-          </button>
-
-          {/* Zone 2: Clean Single-Line Text Navigation */}
-          <nav
-            aria-label="Navigasi utama"
-            className="hidden items-center gap-6 md:flex"
-          >
-            {navItems.map((item) => {
-              const isActive =
-                view === item.id || (view === 'laporan' && item.id === 'arsip');
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => navigate(item.id)}
-                  className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    isActive
-                      ? 'text-[#B91C1C] dark:text-[#E5B53B]'
-                      : 'text-[#625655] hover:text-[#1B1314] dark:text-[#B6A9A6] dark:hover:text-[#F5F1EE]'
-                  }`}
-                >
-                  {item.label}
-                  {isActive && (
-                    <motion.span
-                      layoutId="nav-active-underline"
-                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                      className="absolute inset-x-0 -bottom-[18px] h-0.5 bg-gradient-to-r from-[#B91C1C] to-[#D4A017]"
-                    />
-                  )}
-                </button>
-              );
-            })}
-          </nav>
-
-          {/* Zone 3: Theme Toggle + 1 Primary Action / Account Control */}
-          <div className="hidden items-center gap-2.5 md:flex shrink-0">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              title={isDark ? 'Mode Terang' : 'Mode Gelap'}
-              className="flex h-9 w-9 items-center justify-center rounded-lg border border-[#E6DDD8] bg-white text-[#625655] transition-colors hover:border-[#B8860B]/60 hover:text-[#B91C1C] dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#E5B53B] dark:hover:border-[#E5B53B]/60"
-            >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-
-            {!authReady ? (
-              <div className="h-9 w-24 animate-pulse rounded-lg bg-[#EFE7E3] dark:bg-[#2A2023]" />
-            ) : user ? (
-              <div className="flex items-center gap-2.5">
-                <span className="max-w-[140px] truncate text-sm font-medium text-[#1B1314] dark:text-[#F5F1EE]">
-                  {user.displayName || user.email}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  aria-label="Keluar dari akun"
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[#E6DDD8] bg-white px-3 py-1.5 text-xs font-medium text-[#625655] transition-colors hover:bg-[#FAF7F5] hover:text-[#B91C1C] whitespace-nowrap shrink-0 dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#B6A9A6] dark:hover:text-[#F5F1EE]"
-                >
-                  <LogOut className="h-3.5 w-3.5" />
-                  Keluar
-                </button>
-              </div>
-            ) : (
+      <div className="relative flex min-h-screen flex-col bg-[#EEF8FA] text-[#15424E] transition-colors duration-200 dark:bg-[#0D1E24] dark:text-[#EAF6F8]">
+        {/* Top Cyan Hero Band (matches HMPGSD XIII Arcaniva portal reference) */}
+        <div className="no-print hmpgsd-hero-band relative w-full text-white">
+          {/* Clean 3-Zone Top Bar */}
+          <header className="relative z-30">
+            <div className="mx-auto flex h-16 max-w-6xl items-center justify-between gap-6 px-4 sm:px-6 lg:px-8">
+              {/* Zone 1: Official HMPGSD Logo + Brand */}
               <button
                 type="button"
-                disabled={signingIn}
-                onClick={() => void handleSignIn()}
-                className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-[#B91C1C] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#8E1515] disabled:opacity-60 whitespace-nowrap shrink-0 dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]"
+                onClick={() => navigate('beranda')}
+                className="flex items-center gap-2.5 rounded-lg text-left transition-transform duration-150 hover:scale-[1.02] active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 whitespace-nowrap shrink-0"
               >
-                <LogIn className="h-3.5 w-3.5" />
-                {signingIn ? 'Memproses...' : 'Masuk'}
-              </button>
-            )}
-          </div>
-
-          {/* Mobile Controls */}
-          <div className="flex items-center gap-2 md:hidden">
-            <button
-              type="button"
-              onClick={toggleTheme}
-              aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E6DDD8] bg-white text-[#625655] dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#E5B53B]"
-            >
-              {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            <button
-              type="button"
-              aria-label={mobileMenuOpen ? 'Tutup menu' : 'Buka menu navigasi'}
-              aria-expanded={mobileMenuOpen}
-              onClick={() => setMobileMenuOpen((v) => !v)}
-              className="flex h-10 w-10 items-center justify-center rounded-lg border border-[#E6DDD8] bg-white text-[#1B1314] dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#F5F1EE]"
-            >
-              {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Mobile Dropdown Navigation */}
-        {mobileMenuOpen && (
-          <div className="border-t border-[#E6DDD8] bg-white px-4 py-3 dark:border-[#31262A] dark:bg-[#161012] md:hidden">
-            <nav className="flex flex-col gap-1" aria-label="Navigasi seluler">
-              {navItems.map((item) => {
-                const isActive =
-                  view === item.id || (view === 'laporan' && item.id === 'arsip');
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => navigate(item.id)}
-                    className={`min-h-[44px] rounded-lg px-3.5 text-left text-sm font-medium ${
-                      isActive
-                        ? 'bg-[#FEF2F2] text-[#B91C1C] dark:bg-[#2D1416] dark:text-[#FCA5A5]'
-                        : 'text-[#1B1314] hover:bg-[#FAF7F5] dark:text-[#F5F1EE] dark:hover:bg-[#1E171A]'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                );
-              })}
-            </nav>
-            <div className="mt-3 border-t border-[#EFE7E3] pt-3 dark:border-[#31262A]">
-              {user ? (
-                <div className="flex items-center justify-between gap-2 px-1">
-                  <div className="min-w-0">
-                    <p className="truncate text-sm font-semibold text-[#1B1314] dark:text-[#F5F1EE]">
-                      {user.displayName || user.email}
-                    </p>
-                    <p className="truncate text-xs text-[#625655] dark:text-[#B6A9A6]">
-                      {user.email}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => void handleSignOut()}
-                    className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[#E6DDD8] px-3 py-1.5 text-xs font-medium text-[#625655] dark:border-[#31262A] dark:text-[#B6A9A6]"
-                  >
-                    <LogOut className="h-3.5 w-3.5" />
-                    Keluar
-                  </button>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  disabled={signingIn}
-                  onClick={() => void handleSignIn()}
-                  className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-[#B91C1C] px-4 py-2.5 text-sm font-semibold text-white"
-                >
-                  <LogIn className="h-4 w-4" />
-                  {signingIn ? 'Memproses...' : 'Masuk dengan Google'}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
-      </header>
-
-      {/* Main Content */}
-      <main className="relative z-10 mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6 lg:px-8 lg:py-10">
-        {loadError && view === 'beranda' && (
-          <div className="mb-6 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-[#B91C1C] dark:border-red-900/60 dark:bg-red-950/50 dark:text-red-200">
-            {loadError}
-          </div>
-        )}
-
-        {/* BERANDA */}
-        {view === 'beranda' && (
-          <div className="space-y-12">
-            {/* Editorial Split Hero Featuring Gedung Isola (UPI Bandung) */}
-            <section className="grid gap-8 border-b border-[#E6DDD8] pb-10 dark:border-[#31262A] lg:grid-cols-12 lg:items-stretch">
-              <div className="flex flex-col justify-between gap-6 lg:col-span-6">
-                <div>
-                  <motion.p
-                    initial={{ opacity: 0, y: 12 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
-                    className="text-xs font-semibold tracking-wide text-[#B8860B] dark:text-[#E5B53B]"
-                  >
-                    Universitas Pendidikan Indonesia · Pengawasan Kepanitiaan
-                  </motion.p>
-                  <HeroWordReveal
-                    text="Pengawasan kepanitiaan lebih rapi, terukur, dan otomatis."
-                    className="mt-3 max-w-xl text-3xl font-extrabold leading-tight tracking-tight text-[#1B1314] [text-wrap:balance] dark:text-[#F5F1EE] sm:text-5xl"
+                <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white p-1 shadow-sm">
+                  <img
+                    src={HMPGSD_LOGO_SRC}
+                    alt="Logo HMPGSD UPI Kampus Tasikmalaya"
+                    className="h-full w-full object-contain"
                   />
-                  <motion.p
-                    initial={{ opacity: 0, y: 18 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.6, delay: 0.48, ease: [0.16, 1, 0.3, 1] }}
-                    className="mt-4 max-w-xl text-base leading-relaxed text-[#625655] dark:text-[#B6A9A6]"
-                  >
-                    Isi rubrik pengawasan langsung dari laptop maupun handphone. Nilai akhir dihitung otomatis sesuai rumus tiap rubrik, lengkap dengan lampiran dokumentasi, catatan evaluasi, tanda tangan digital, dan ekspor PDF siap arsip.
-                  </motion.p>
-                  <motion.div
-                    initial={{ opacity: 0, y: 16 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: 0.55, delay: 0.64, ease: [0.16, 1, 0.3, 1] }}
-                    className="mt-7 flex flex-wrap items-center gap-3"
-                  >
-                    <MagneticButton disabled={activeRubrics.length === 0}>
-                      <button
-                        type="button"
-                        disabled={activeRubrics.length === 0}
-                        onClick={() => {
-                          if (activeRubrics[0]) openFillRubric(activeRubrics[0]);
-                        }}
-                        className="inline-flex min-h-[44px] items-center gap-2 rounded-lg bg-[#B91C1C] px-6 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#8E1515] disabled:opacity-50 dark:bg-[#DC2626] dark:hover:bg-[#B91C1C]"
-                      >
-                        Mulai Isi Rubrik
-                        <ArrowRight className="h-4 w-4" />
-                      </button>
-                    </MagneticButton>
-                    <button
-                      type="button"
-                      onClick={() => navigate('arsip')}
-                      className="inline-flex min-h-[44px] items-center rounded-lg border border-[#E6DDD8] bg-white px-5 py-2.5 text-sm font-medium text-[#1B1314] transition-colors hover:border-[#B8860B]/60 hover:bg-[#FBF6E9]/60 dark:border-[#31262A] dark:bg-[#1A1416] dark:text-[#F5F1EE] dark:hover:border-[#E5B53B]/50 dark:hover:bg-[#241B1E]"
-                    >
-                      Lihat Arsip Laporan
-                    </button>
-                  </motion.div>
-                </div>
+                </span>
+                <span className="font-ui text-base font-bold tracking-tight text-white">
+                  PantauRubrik
+                </span>
+              </button>
 
-                {/* Clean Tabular Summary Strip */}
-                <motion.div
-                  initial={{ opacity: 0, y: 14 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.55, delay: 0.78, ease: [0.16, 1, 0.3, 1] }}
-                  className="grid grid-cols-3 gap-4 border-t border-[#E6DDD8] pt-6 dark:border-[#31262A]"
+              {/* Zone 2: Clean Single-Line Nav Links */}
+              <nav aria-label="Navigasi utama" className="hidden items-center gap-7 md:flex">
+                {navItems.map((item) => {
+                  const isActive =
+                    view === item.id ||
+                    (item.id === 'beranda' && (view === 'jabatan' || view === 'isi')) ||
+                    (item.id === 'arsip' && view === 'laporan');
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => navigate(item.id)}
+                      className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                        isActive ? 'text-white' : 'text-white/85 hover:text-white'
+                      }`}
+                    >
+                      {item.label}
+                      {isActive && (
+                        <motion.span
+                          layoutId="nav-active-underline"
+                          transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                          className="absolute inset-x-0 -bottom-0.5 h-[2px] rounded-full bg-white"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </nav>
+
+              {/* Zone 3: Theme Toggle + Login / Account */}
+              <div className="hidden items-center gap-2.5 md:flex shrink-0">
+                <motion.button
+                  whileTap={{ scale: 0.92 }}
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+                  title={isDark ? 'Mode Terang' : 'Mode Gelap'}
+                  className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/18 text-white backdrop-blur-sm transition-colors hover:bg-white/28"
                 >
-                  <div>
-                    <CountUpNumber
-                      value={stats.totalRubrics}
-                      className="font-mono text-2xl font-bold text-[#B91C1C] tabular-nums dark:text-[#F87171] sm:text-3xl"
-                    />
-                    <p className="mt-1 text-xs text-[#625655] dark:text-[#B6A9A6]">Rubrik aktif</p>
+                  {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                </motion.button>
+
+                {!authReady ? (
+                  <div className="h-9 w-24 animate-pulse rounded-lg bg-white/25" />
+                ) : user ? (
+                  <div className="flex items-center gap-2">
+                    <span className="max-w-[140px] truncate text-sm font-medium text-white">
+                      {user.displayName || user.email}
+                    </span>
+                    <motion.button
+                      whileTap={{ scale: 0.96 }}
+                      type="button"
+                      onClick={() => void handleSignOut()}
+                      aria-label="Keluar dari akun"
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white/20 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/30 whitespace-nowrap shrink-0"
+                    >
+                      <LogOut className="h-3.5 w-3.5" />
+                      Keluar
+                    </motion.button>
                   </div>
-                  <div>
-                    <CountUpNumber
-                      value={stats.totalIndicators}
-                      className="font-mono text-2xl font-bold text-[#B8860B] tabular-nums dark:text-[#E5B53B] sm:text-3xl"
-                    />
-                    <p className="mt-1 text-xs text-[#625655] dark:text-[#B6A9A6]">Butir indikator</p>
-                  </div>
-                  <div>
-                    <CountUpNumber
-                      value={stats.totalSubmissions}
-                      className="font-mono text-2xl font-bold text-[#1B1314] tabular-nums dark:text-[#F5F1EE] sm:text-3xl"
-                    />
-                    <p className="mt-1 text-xs text-[#625655] dark:text-[#B6A9A6]">Laporan arsip</p>
-                  </div>
-                </motion.div>
+                ) : (
+                  <motion.button
+                    whileHover={{ y: -1 }}
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    disabled={signingIn}
+                    onClick={() => void handleSignIn()}
+                    className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-[#15424E] shadow-sm transition-colors hover:bg-[#F3FBFD] disabled:opacity-70 whitespace-nowrap shrink-0"
+                  >
+                    <LogIn className="h-3.5 w-3.5" />
+                    {signingIn ? 'Memproses...' : 'Masuk'}
+                  </motion.button>
+                )}
               </div>
 
-              {/* Cursor-Reactive Gedung Isola Showcase Frame */}
-              <div className="lg:col-span-6">
-                <GedungIsolaShowcase
-                  src={GEDUNG_ISOLA_SRC}
-                  alt="Gedung Bumi Siliwangi (Villa Isola), Universitas Pendidikan Indonesia Bandung"
-                  title="Gedung Bumi Siliwangi (Villa Isola)"
-                  subtitle="Ikon Rektorat UPI Bandung · Kampus Bumi Siliwangi"
-                  imgFailed={heroImgFailed}
-                  onImgError={() => setHeroImgFailed(true)}
+              {/* Mobile Controls */}
+              <div className="flex items-center gap-2 md:hidden">
+                <button
+                  type="button"
+                  onClick={toggleTheme}
+                  aria-label={isDark ? 'Aktifkan mode terang' : 'Aktifkan mode gelap'}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/18 text-white"
+                >
+                  {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label={mobileMenuOpen ? 'Tutup menu' : 'Buka menu navigasi'}
+                  aria-expanded={mobileMenuOpen}
+                  onClick={() => setMobileMenuOpen((v) => !v)}
+                  className="flex h-10 w-10 items-center justify-center rounded-lg bg-white/18 text-white"
+                >
+                  {mobileMenuOpen ? <X className="h-5 w-5" /> : <Menu className="h-5 w-5" />}
+                </button>
+              </div>
+            </div>
+
+            {/* Mobile Dropdown Navigation */}
+            <AnimatePresence>
+              {mobileMenuOpen && (
+                <motion.div
+                  initial={{ opacity: 0, y: -8 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.18 }}
+                  className="border-t border-white/25 bg-[#66B8C6] px-4 py-3 dark:bg-[#11333B] md:hidden"
+                >
+                  <nav className="flex flex-col gap-1" aria-label="Navigasi seluler">
+                    {navItems.map((item) => {
+                      const isActive =
+                        view === item.id ||
+                        (item.id === 'beranda' && (view === 'jabatan' || view === 'isi')) ||
+                        (item.id === 'arsip' && view === 'laporan');
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          onClick={() => navigate(item.id)}
+                          className={`min-h-[44px] rounded-lg px-3.5 text-left text-sm font-semibold ${
+                            isActive
+                              ? 'bg-white text-[#15424E]'
+                              : 'text-white hover:bg-white/15'
+                          }`}
+                        >
+                          {item.label}
+                        </button>
+                      );
+                    })}
+                  </nav>
+                  <div className="mt-3 border-t border-white/25 pt-3">
+                    {user ? (
+                      <div className="flex items-center justify-between gap-2 px-1">
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold text-white">
+                            {user.displayName || user.email}
+                          </p>
+                          <p className="truncate text-xs text-white/80">{user.email}</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleSignOut()}
+                          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-[#15424E]"
+                        >
+                          <LogOut className="h-3.5 w-3.5" />
+                          Keluar
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={signingIn}
+                        onClick={() => void handleSignIn()}
+                        className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-[#15424E]"
+                      >
+                        <LogIn className="h-4 w-4" />
+                        {signingIn ? 'Memproses...' : 'Masuk dengan Google'}
+                      </button>
+                    )}
+                  </div>
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </header>
+
+          {/* Hero Content on Beranda (matches Screenshot 2: wordmark left, HMPGSD logo right) */}
+          {isHeroExpanded ? (
+            <section className="mx-auto grid max-w-6xl items-center gap-8 px-4 pb-24 pt-8 sm:px-6 sm:pb-28 sm:pt-10 lg:grid-cols-12 lg:px-8">
+              <motion.div
+                initial={{ opacity: 0, y: 14 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.5, ease: [0.16, 1, 0.3, 1] }}
+                className="text-center lg:col-span-7 lg:text-left"
+              >
+                <h1 className="font-serif-display text-4xl font-bold leading-none tracking-tight text-white drop-shadow-[0_2px_10px_rgba(15,62,74,0.14)] sm:text-6xl">
+                  <span className="font-serif-display italic text-[#F8B7D5] pr-1">H</span>
+                  <span>MPGSD XIII</span>
+                </h1>
+                <p className="mt-4 max-w-lg text-base font-medium leading-relaxed text-white sm:text-lg mx-auto lg:mx-0">
+                  Portal Rubrik Pengawasan dan Penilaian Kegiatan Himpunan Mahasiswa PGSD XIII, Kampus Tasikmalaya.
+                </p>
+                <div className="mt-6 flex flex-wrap items-center justify-center gap-3 lg:justify-start">
+                  <motion.button
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => {
+                      const el = document.getElementById('daftar-rubrik');
+                      el?.scrollIntoView({ behavior: 'smooth' });
+                    }}
+                    className="inline-flex min-h-[42px] items-center gap-2 rounded-xl bg-white px-5 py-2.5 text-sm font-semibold text-[#15424E] shadow-sm transition-colors hover:bg-[#F3FBFD]"
+                  >
+                    Pilih Jenis Rubrik
+                    <ArrowRight className="h-4 w-4 text-[#D87EA7]" />
+                  </motion.button>
+                  <motion.button
+                    whileHover={{ y: -2 }}
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => navigate('arsip')}
+                    className="inline-flex min-h-[42px] items-center rounded-xl border border-white/55 bg-white/15 px-5 py-2.5 text-sm font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/25"
+                  >
+                    Arsip Laporan
+                  </motion.button>
+                </div>
+              </motion.div>
+
+              <div className="lg:col-span-5">
+                <HmpgsdEmblemShowcase
+                  logoSrc={HMPGSD_LOGO_SRC}
+                  alt="Logo Himpunan Mahasiswa PGSD Kampus Tasikmalaya"
                 />
               </div>
             </section>
+          ) : (
+            <div className="h-14 sm:h-16" aria-hidden="true" />
+          )}
+        </div>
 
-            {/* Available Rubrics Directory */}
-            <section>
-              <RevealBlock className="mb-6 flex flex-col justify-between gap-2 sm:flex-row sm:items-end">
-                <div>
-                  <h2 className="text-xl font-bold tracking-tight text-[#1B1314] dark:text-[#F5F1EE] sm:text-2xl">
-                    Pilih Rubrik Pengawasan
-                  </h2>
-                  <p className="mt-1 text-sm text-[#625655] dark:text-[#B6A9A6]">
-                    Klik salah satu rubrik di bawah untuk langsung memulai pengisian dan perhitungan nilai otomatis.
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate('kelola')}
-                  className="self-start text-sm font-semibold text-[#B91C1C] hover:underline whitespace-nowrap shrink-0 dark:text-[#E5B53B] sm:self-auto"
+        {/* Overlapping Main White Rounded Container (exact visual motif from Screenshots 1 & 2) */}
+        <main className="relative z-20 mx-auto -mt-12 w-full max-w-6xl flex-1 px-4 pb-12 sm:-mt-14 sm:px-6 lg:px-8">
+          <div
+            id="daftar-rubrik"
+            className={`rounded-[28px] bg-white px-5 py-7 shadow-[0_14px_40px_-20px_rgba(21,66,78,0.18)] transition-colors dark:bg-[#132830] dark:shadow-[0_18px_46px_-22px_rgba(0,0,0,0.6)] sm:px-9 sm:py-9 ${
+              view === 'laporan' ? 'print-document-wrapper' : ''
+            }`}
+          >
+            {loadError && (view === 'beranda' || view === 'jabatan') && (
+              <div className="no-print mb-6 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200">
+                {loadError}
+              </div>
+            )}
+
+            <AnimatePresence mode="wait">
+              {/* HALAMAN 1 — PILIHAN JENIS RUBRIK (KEGIATAN) */}
+              {view === 'beranda' && (
+                <motion.div
+                  key="view-beranda"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                  className="space-y-6"
                 >
-                  Kelola daftar rubrik →
-                </button>
-              </RevealBlock>
+                  <div>
+                    <h2 className="font-serif-display text-3xl font-bold tracking-tight text-[#15424E] dark:text-[#EAF6F8]">
+                      Jenis Rubrik
+                    </h2>
+                    <p className="mt-1.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                      Klik salah satu kotak kegiatan untuk memilih jabatan atau divisi panitia yang akan dinilai.
+                    </p>
+                  </div>
 
-              {loadingRubrics ? (
-                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-                  {[1, 2, 3].map((n) => (
-                    <div
-                      key={n}
-                      className="h-56 animate-pulse rounded-xl border border-[#E6DDD8] bg-white dark:border-[#31262A] dark:bg-[#1A1416]"
-                    />
-                  ))}
-                </div>
-              ) : activeRubrics.length === 0 ? (
-                <div className="rounded-xl border border-[#E6DDD8] bg-white px-6 py-12 text-center dark:border-[#31262A] dark:bg-[#1A1416]">
-                  <p className="text-base font-semibold text-[#1B1314] dark:text-[#F5F1EE]">
-                    Belum ada rubrik aktif yang tersedia.
-                  </p>
-                  <p className="mt-1 text-sm text-[#625655] dark:text-[#B6A9A6]">
-                    Tambahkan jenis rubrik pertama melalui menu Kelola Rubrik.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => navigate('kelola')}
-                    className="mt-5 inline-flex min-h-[40px] items-center rounded-lg bg-[#B91C1C] px-5 py-2 text-sm font-semibold text-white"
-                  >
-                    Buka Kelola Rubrik
-                  </button>
-                </div>
-              ) : (
-                <div className="grid gap-5 md:grid-cols-2 lg:grid-cols-3">
-                  {activeRubrics.map((r, index) => {
-                    const totalItems = r.components.reduce(
-                      (sum, c) => sum + c.items.length,
-                      0,
-                    );
-                    return (
-                      <RevealBlock key={r.id} delay={index * 0.08} y={28}>
-                        <InteractiveCard
-                          maxTilt={4}
-                          className="rounded-xl border border-[#E6DDD8] bg-white hover:border-[#B8860B]/70 dark:border-[#31262A] dark:bg-[#1A1416] dark:hover:border-[#E5B53B]/60"
+                  {/* Search Bar + Dusty Rose Action Button (matching Screenshot 1) */}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7FA2AD]" />
+                      <label htmlFor="search-event" className="sr-only">
+                        Cari jenis rubrik kegiatan
+                      </label>
+                      <input
+                        id="search-event"
+                        type="search"
+                        value={eventSearch}
+                        onChange={(e) => setEventSearch(e.target.value)}
+                        placeholder="Cari jenis rubrik kegiatan (mis. Open Recruitment x Open House)"
+                        className="w-full rounded-xl border border-[#CCE5EB] bg-white py-2.5 pl-11 pr-4 text-sm text-[#15424E] placeholder:text-[#7FA2AD] transition-colors focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:placeholder:text-[#6B909B]"
+                      />
+                    </div>
+                    <motion.button
+                      whileHover={{ y: -1 }}
+                      whileTap={{ scale: 0.96 }}
+                      type="button"
+                      onClick={() => openBuilderForEvent(null)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Kelola rubrik
+                    </motion.button>
+                  </div>
+
+                  {/* Interactive Filter Buttons (matching Screenshot 1 pills) */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { id: 'semua' as const, label: 'Semua' },
+                      { id: 'utama' as const, label: 'Kegiatan Utama' },
+                      ...(hasNonCoreEvents
+                        ? [{ id: 'lainnya' as const, label: 'Rubrik Lainnya' }]
+                        : []),
+                    ].map((tab) => {
+                      const active = eventFilter === tab.id;
+                      return (
+                        <motion.button
+                          key={tab.id}
+                          whileTap={{ scale: 0.95 }}
+                          type="button"
+                          onClick={() => setEventFilter(tab.id)}
+                          className={`min-h-[34px] rounded-full px-4 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#D87EA7] text-white shadow-sm'
+                              : 'border border-[#CCE5EB] bg-white text-[#15424E] hover:border-[#63BAC9] hover:bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#CDE4EA] dark:hover:bg-[#18333D]'
+                          }`}
                         >
-                          <div className="flex h-full flex-col justify-between p-6">
-                            <div>
-                              <p className="text-xs font-medium text-[#625655] dark:text-[#B6A9A6]">
-                                <span className="font-mono font-semibold text-[#B91C1C] dark:text-[#E5B53B]">
-                                  {r.code}
-                                </span>
-                                <span className="mx-2" aria-hidden="true">·</span>
-                                {r.category}
-                              </p>
-                              <h3 className="mt-2 text-lg font-bold leading-snug text-[#1B1314] dark:text-[#F5F1EE]">
-                                {r.title}
-                              </h3>
-                              <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
-                                {r.description || 'Rubrik pengawasan kepanitiaan siap diisi dengan perhitungan otomatis.'}
-                              </p>
-                            </div>
+                          {tab.label}
+                        </motion.button>
+                      );
+                    })}
+                  </div>
 
-                            <div className="mt-6 border-t border-[#EFE7E3] pt-4 dark:border-[#31262A]">
-                              <p className="text-xs font-medium text-[#1B1314] dark:text-[#F5F1EE]">
-                                {r.components.length} komponen
-                                <span className="mx-1.5 text-[#9B8C8A]" aria-hidden="true">·</span>
-                                {totalItems} indikator
-                                <span className="mx-1.5 text-[#9B8C8A]" aria-hidden="true">·</span>
-                                Skala 0–{r.scaleMax}
-                              </p>
-                              <p className="mt-0.5 truncate text-xs text-[#625655] dark:text-[#B6A9A6]">
-                                {FORMULA_LABELS[r.formulaType]?.name}
-                              </p>
+                  {/* Event Cards Grid */}
+                  {loadingRubrics ? (
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {[1, 2, 3, 4].map((n) => (
+                        <div
+                          key={n}
+                          className="h-44 animate-pulse rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]"
+                        />
+                      ))}
+                    </div>
+                  ) : filteredEventGroups.length === 0 ? (
+                    <div className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
+                      <p className="text-base font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                        {eventSearch.trim()
+                          ? 'Jenis rubrik kegiatan tidak ditemukan.'
+                          : 'Belum ada jenis rubrik yang tersedia.'}
+                      </p>
+                      <p className="mt-1 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                        {eventSearch.trim()
+                          ? 'Coba kata kunci lain atau pilih filter Semua.'
+                          : 'Tambahkan kegiatan dan rubrik pertama melalui tombol Kelola rubrik.'}
+                      </p>
+                      {!eventSearch.trim() && (
+                        <button
+                          type="button"
+                          onClick={() => openBuilderForEvent(null)}
+                          className="mt-4 inline-flex min-h-[40px] items-center rounded-xl bg-[#D87EA7] px-5 py-2 text-sm font-semibold text-white hover:bg-[#C46390]"
+                        >
+                          Tambah Rubrik Pertama
+                        </button>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {filteredEventGroups.map((group, idx) => {
+                        const isRose = group.accent === 'rose';
+                        return (
+                          <RevealBlock key={group.name} delay={idx * 0.05} y={16}>
+                            <InteractiveCard
+                              accent={group.accent}
+                              className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => openEventPositions(group.name)}
+                                className="group flex h-full w-full flex-col justify-between p-5 text-left"
+                              >
+                                <div>
+                                  <div className="flex items-start justify-between gap-3">
+                                    <span
+                                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-serif-display text-lg font-bold text-white shadow-sm transition-transform duration-200 group-hover:scale-105 ${
+                                        isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+                                      }`}
+                                    >
+                                      {group.monogram}
+                                    </span>
+                                    <span className="text-xs font-medium text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                                      {group.rubrics.length} jabatan
+                                    </span>
+                                  </div>
+
+                                  <h3 className="mt-4 text-base font-bold leading-snug text-[#15424E] dark:text-[#EAF6F8]">
+                                    {group.displayName}
+                                  </h3>
+                                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
+                                    {group.description}
+                                  </p>
+                                </div>
+
+                                <div className="mt-5 flex items-center justify-between border-t border-[#CCE5EB]/80 pt-3 text-xs dark:border-[#274B58]">
+                                  <span className="text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                                    {group.totalIndicators} indikator
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 font-semibold transition-transform duration-200 group-hover:translate-x-1 ${
+                                      isRose
+                                        ? 'text-[#B84F80] dark:text-[#EC9BC1]'
+                                        : 'text-[#287D8D] dark:text-[#7CD0DE]'
+                                    }`}
+                                  >
+                                    Pilih jabatan
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                  </span>
+                                </div>
+                              </button>
+                            </InteractiveCard>
+                          </RevealBlock>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {/* Quiet Summary & 3-Step Flow Strip */}
+                  <div className="mt-8 grid gap-6 border-t border-[#D9ECF0] pt-6 dark:border-[#23434E] md:grid-cols-12 md:items-center">
+                    <div className="grid grid-cols-3 gap-4 md:col-span-5">
+                      <div>
+                        <CountUpNumber
+                          value={eventGroups.length}
+                          className="font-mono text-2xl font-bold text-[#15424E] tabular-nums dark:text-[#EAF6F8]"
+                        />
+                        <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                          Jenis kegiatan
+                        </p>
+                      </div>
+                      <div>
+                        <CountUpNumber
+                          value={stats.totalRubrics}
+                          className="font-mono text-2xl font-bold text-[#C46390] tabular-nums dark:text-[#EC9BC1]"
+                        />
+                        <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                          Rubrik jabatan
+                        </p>
+                      </div>
+                      <div>
+                        <CountUpNumber
+                          value={stats.totalSubmissions}
+                          className="font-mono text-2xl font-bold text-[#2E8B9B] tabular-nums dark:text-[#76C7D4]"
+                        />
+                        <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                          Laporan arsip
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="grid gap-3 text-xs text-[#4C717B] dark:text-[#9FC2CC] sm:grid-cols-3 md:col-span-7">
+                      <p>
+                        <strong className="font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                          1. Pilih Kegiatan
+                        </strong>{' '}
+                        — Buka rubrik kegiatan yang tersedia atau tambahkan baru di Kelola Rubrik.
+                      </p>
+                      <p>
+                        <strong className="font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                          2. Pilih Jabatan
+                        </strong>{' '}
+                        — Tentukan inti atau divisi yang diawasi.
+                      </p>
+                      <p>
+                        <strong className="font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                          3. Nilai & Tanda Tangan
+                        </strong>{' '}
+                        — Hitung otomatis, tanda tangan digital, dan unduh PDF resmi.
+                      </p>
+                    </div>
+                  </div>
+                </motion.div>
+              )}
+
+              {/* HALAMAN 2 — PILIHAN JABATAN PANITIA */}
+              {view === 'jabatan' && selectedEventGroup && (
+                <motion.div
+                  key={`view-jabatan-${selectedEventGroup.name}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                  className="space-y-6"
+                >
+                  <div>
+                    <motion.button
+                      whileHover={{ x: -2 }}
+                      whileTap={{ scale: 0.97 }}
+                      type="button"
+                      onClick={() => navigate('beranda')}
+                      className="mb-3 inline-flex items-center gap-1.5 text-sm font-medium text-[#4C717B] transition-colors hover:text-[#15424E] dark:text-[#9FC2CC] dark:hover:text-white"
+                    >
+                      <ArrowLeft className="h-4 w-4" />
+                      Kembali ke Pilihan Jenis Rubrik
+                    </motion.button>
+                    <h2 className="font-serif-display text-3xl font-bold tracking-tight text-[#15424E] dark:text-[#EAF6F8]">
+                      {selectedEventGroup.displayName}
+                    </h2>
+                    <p className="mt-1.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                      Pilih jabatan atau divisi panitia yang akan dinilai pada kegiatan {selectedEventGroup.name}.
+                    </p>
+                  </div>
+
+                  {/* Search + Tambah Jabatan */}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+                    <div className="relative flex-1">
+                      <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-[#7FA2AD]" />
+                      <label htmlFor="search-position" className="sr-only">
+                        Cari jabatan atau divisi panitia
+                      </label>
+                      <input
+                        id="search-position"
+                        type="search"
+                        value={positionSearch}
+                        onChange={(e) => setPositionSearch(e.target.value)}
+                        placeholder="Cari jabatan atau divisi (mis. Ketua, Acara, Logistik)"
+                        className="w-full rounded-xl border border-[#CCE5EB] bg-white py-2.5 pl-11 pr-4 text-sm text-[#15424E] placeholder:text-[#7FA2AD] transition-colors focus:border-[#63BAC9] focus:outline-none focus:ring-2 focus:ring-[#63BAC9]/25 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:placeholder:text-[#6B909B]"
+                      />
+                    </div>
+                    <motion.button
+                      whileHover={{ y: -1 }}
+                      whileTap={{ scale: 0.96 }}
+                      type="button"
+                      onClick={() => openBuilderForEvent(selectedEventGroup.name)}
+                      className="inline-flex min-h-[42px] items-center justify-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Kelola jabatan
+                    </motion.button>
+                  </div>
+
+                  {/* Position Filter Tabs */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    {[
+                      { id: 'semua' as const, label: 'Semua' },
+                      { id: 'inti' as const, label: 'Pengurus Inti & PJ' },
+                      { id: 'divisi' as const, label: 'Divisi' },
+                    ].map((tab) => {
+                      const active = positionFilter === tab.id;
+                      return (
+                        <motion.button
+                          key={tab.id}
+                          whileTap={{ scale: 0.95 }}
+                          type="button"
+                          onClick={() => setPositionFilter(tab.id)}
+                          className={`min-h-[34px] rounded-full px-4 py-1 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                            active
+                              ? 'bg-[#D87EA7] text-white shadow-sm'
+                              : 'border border-[#CCE5EB] bg-white text-[#15424E] hover:border-[#63BAC9] hover:bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#132830] dark:text-[#CDE4EA] dark:hover:bg-[#18333D]'
+                          }`}
+                        >
+                          {tab.label}
+                        </motion.button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Positions Grid */}
+                  {filteredPositions.length === 0 ? (
+                    <div className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
+                      <p className="text-base font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                        Tidak ada jabatan atau divisi yang cocok.
+                      </p>
+                      <p className="mt-1 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                        Ubah kata kunci pencarian atau pilih filter Semua.
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                      {filteredPositions.map((r, idx) => {
+                        const accent = idx % 2 === 0 ? 'teal' : 'rose';
+                        const isRose = accent === 'rose';
+                        const indicatorCount = r.components.reduce(
+                          (sum, c) => sum + c.items.length,
+                          0,
+                        );
+                        return (
+                          <RevealBlock key={r.id} delay={idx * 0.04} y={14}>
+                            <InteractiveCard
+                              accent={accent}
+                              className="rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]"
+                            >
                               <button
                                 type="button"
                                 onClick={() => openFillRubric(r)}
-                                className="mt-4 inline-flex min-h-[40px] w-full items-center justify-center gap-2 rounded-lg border border-[#B91C1C] bg-transparent px-4 py-2 text-sm font-semibold text-[#B91C1C] transition-colors hover:bg-[#B91C1C] hover:text-white dark:border-[#E5B53B] dark:text-[#E5B53B] dark:hover:bg-[#E5B53B] dark:hover:text-[#110D0E]"
+                                className="group flex h-full w-full flex-col justify-between p-5 text-left"
                               >
-                                Buka & Isi Rubrik
-                                <ArrowRight className="h-4 w-4" />
+                                <div>
+                                  <div className="flex items-start justify-between gap-3">
+                                    <span
+                                      className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-serif-display text-lg font-bold text-white shadow-sm transition-transform duration-200 group-hover:scale-105 ${
+                                        isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+                                      }`}
+                                    >
+                                      {getPositionMonogram(r.title)}
+                                    </span>
+                                    <span className="font-mono text-[11px] font-medium text-[#4C717B] dark:text-[#9FC2CC]">
+                                      {r.code}
+                                    </span>
+                                  </div>
+
+                                  <h3 className="mt-4 text-base font-bold leading-snug text-[#15424E] dark:text-[#EAF6F8]">
+                                    {r.title}
+                                  </h3>
+                                  <p className="mt-1.5 line-clamp-2 text-xs leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
+                                    {r.description || `Rubrik pengawasan kinerja ${r.title}.`}
+                                  </p>
+                                </div>
+
+                                <div className="mt-5 flex items-center justify-between border-t border-[#CCE5EB]/80 pt-3 text-xs dark:border-[#274B58]">
+                                  <span className="text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                                    {indicatorCount} indikator · Skala 0–{r.scaleMax}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center gap-1 font-semibold transition-transform duration-200 group-hover:translate-x-1 ${
+                                      isRose
+                                        ? 'text-[#B84F80] dark:text-[#EC9BC1]'
+                                        : 'text-[#287D8D] dark:text-[#7CD0DE]'
+                                    }`}
+                                  >
+                                    Mulai nilai
+                                    <ArrowRight className="h-3.5 w-3.5" />
+                                  </span>
+                                </div>
                               </button>
-                            </div>
-                          </div>
-                        </InteractiveCard>
-                      </RevealBlock>
-                    );
-                  })}
+                            </InteractiveCard>
+                          </RevealBlock>
+                        );
+                      })}
+                    </div>
+                  )}
+                </motion.div>
+              )}
+
+              {/* HALAMAN 3 — PENGISIAN RUBRIK */}
+              {view === 'isi' && selectedRubric && (
+                <motion.div
+                  key={`view-isi-${selectedRubric.id}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <RubricFiller
+                    key={selectedRubric.id}
+                    rubric={selectedRubric}
+                    availableRubrics={
+                      eventGroups.find((g) => g.name === selectedRubric.category)?.rubrics ??
+                      (activeRubrics.length > 0 ? activeRubrics : rubrics)
+                    }
+                    user={user}
+                    onSelectRubric={(r) => setSelectedRubric(r)}
+                    onBack={() => {
+                      if (selectedRubric.category && eventGroups.some((g) => g.name === selectedRubric.category)) {
+                        openEventPositions(selectedRubric.category);
+                      } else {
+                        navigate('beranda');
+                      }
+                    }}
+                    onRequireSignIn={handleSignIn}
+                    onSaved={handleSubmissionSaved}
+                  />
+                </motion.div>
+              )}
+
+              {view === 'isi' && !selectedRubric && (
+                <div className="py-12 text-center">
+                  <p className="text-base font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                    Pilih jenis kegiatan dan jabatan terlebih dahulu untuk mengisi rubrik.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigate('beranda')}
+                    className="mt-4 inline-flex min-h-[40px] items-center rounded-xl bg-[#D87EA7] px-5 py-2 text-sm font-semibold text-white hover:bg-[#C46390]"
+                  >
+                    Kembali ke Jenis Rubrik
+                  </button>
                 </div>
               )}
-            </section>
 
-            {/* Concise 3-Step Workflow + Campus Heritage Band */}
-            <section className="grid gap-8 border-t border-[#E6DDD8] pt-10 dark:border-[#31262A] lg:grid-cols-12 lg:items-stretch">
-              <div className="flex flex-col justify-center gap-6 lg:col-span-7">
-                <RevealBlock>
-                  <h2 className="text-xl font-bold tracking-tight text-[#1B1314] dark:text-[#F5F1EE]">
-                    Alur Pengawasan Terintegrasi
-                  </h2>
-                  <p className="mt-1 text-sm text-[#625655] dark:text-[#B6A9A6]">
-                    Dirancang agar ringan digunakan langsung saat bertugas di lapangan maupun di meja evaluasi.
-                  </p>
-                </RevealBlock>
-                <div className="grid gap-5 sm:grid-cols-3">
-                  <RevealBlock delay={0.08}>
-                    <p className="font-mono text-xs font-bold text-[#B8860B] dark:text-[#E5B53B]">
-                      01
-                    </p>
-                    <h3 className="mt-1 text-sm font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-                      Nilai otomatis
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
-                      Masukkan identitas (Nama, NIM, Tanggal) dan skor tiap indikator. Hasil akhir langsung terhitung.
-                    </p>
-                  </RevealBlock>
-                  <RevealBlock delay={0.18}>
-                    <p className="font-mono text-xs font-bold text-[#B8860B] dark:text-[#E5B53B]">
-                      02
-                    </p>
-                    <h3 className="mt-1 text-sm font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-                      Bukti & tanda tangan
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
-                      Unggah foto dokumentasi, tuliskan temuan, lalu bubuhkan tanda tangan digital di layar.
-                    </p>
-                  </RevealBlock>
-                  <RevealBlock delay={0.28}>
-                    <p className="font-mono text-xs font-bold text-[#B8860B] dark:text-[#E5B53B]">
-                      03
-                    </p>
-                    <h3 className="mt-1 text-sm font-bold text-[#1B1314] dark:text-[#F5F1EE]">
-                      Arsip & ekspor PDF
-                    </h3>
-                    <p className="mt-1 text-xs leading-relaxed text-[#625655] dark:text-[#B6A9A6]">
-                      Simpan rapi ke arsip yang mudah dicari dan unduh laporan PDF bernuansa resmi kapan saja.
-                    </p>
-                  </RevealBlock>
-                </div>
-              </div>
+              {/* ARSIP LAPORAN */}
+              {view === 'arsip' && (
+                <motion.div
+                  key="view-arsip"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <ArchiveList
+                    user={user}
+                    rubrics={rubrics}
+                    onSignIn={async () => {
+                      await handleSignIn();
+                    }}
+                    onOpenReport={(detail) => {
+                      setActiveReport(detail);
+                      setView('laporan');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    onStartNew={() => navigate('beranda')}
+                  />
+                </motion.div>
+              )}
 
-              <RevealBlock delay={0.14} className="lg:col-span-5">
-                <CourtyardShowcase
-                  src={CAMPUS_COURTYARD_SRC}
-                  alt="Arsitektur pelataran kampus bernuansa merah, putih, dan emas"
-                  title="Semangat Merah, Putih & Emas"
-                  subtitle="Mendukung pengawasan kepanitiaan mahasiswa UPI"
-                  imgFailed={courtyardImgFailed}
-                  onImgError={() => setCourtyardImgFailed(true)}
-                />
-              </RevealBlock>
-            </section>
+              {/* DETAIL LAPORAN / PREVIEW PDF */}
+              {view === 'laporan' && activeReport && (
+                <motion.div
+                  key={`view-laporan-${activeReport.id}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <SubmissionReportView
+                    submission={activeReport}
+                    onBack={() => navigate('arsip')}
+                    canDelete={Boolean(user)}
+                    onDelete={handleDeleteSubmission}
+                  />
+                </motion.div>
+              )}
+
+              {/* KELOLA RUBRIK */}
+              {view === 'kelola' && (
+                <motion.div
+                  key="view-kelola"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <RubricBuilder
+                    rubrics={rubrics}
+                    initialEventName={builderInitialEvent}
+                    user={user}
+                    onSignIn={async () => {
+                      await handleSignIn();
+                    }}
+                    onRubricsChanged={loadRubricsAndStats}
+                    onFillRubric={openFillRubric}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
-        )}
+        </main>
 
-        {/* ISI RUBRIK */}
-        {view === 'isi' && selectedRubric && (
-          <RubricFiller
-            rubric={selectedRubric}
-            availableRubrics={activeRubrics.length > 0 ? activeRubrics : rubrics}
-            user={user}
-            onSelectRubric={(r) => setSelectedRubric(r)}
-            onBack={() => navigate('beranda')}
-            onRequireSignIn={handleSignIn}
-            onSaved={handleSubmissionSaved}
-          />
-        )}
+        {/* Clean Minimal Footer */}
+        <footer className="no-print relative z-10 border-t border-[#D3E9EE] bg-white/75 backdrop-blur-sm dark:border-[#1E3B45] dark:bg-[#0B191E]/85">
+          <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 py-5 text-xs text-[#4C717B] dark:text-[#8FB4BF] sm:flex-row sm:px-6 lg:px-8">
+            <span>HMPGSD XIII Kampus Tasikmalaya · PantauRubrik</span>
+            <span>Penilaian otomatis, tanda tangan digital, dan arsip PDF resmi.</span>
+          </div>
+        </footer>
 
-        {view === 'isi' && !selectedRubric && (
-          <div className="rounded-xl border border-[#E6DDD8] bg-white px-6 py-12 text-center dark:border-[#31262A] dark:bg-[#1A1416]">
-            <p className="text-base font-semibold text-[#1B1314] dark:text-[#F5F1EE]">
-              Belum ada rubrik yang dapat diisi.
-            </p>
-            <button
-              type="button"
-              onClick={() => navigate('kelola')}
-              className="mt-4 inline-flex min-h-[40px] items-center rounded-lg bg-[#B91C1C] px-5 py-2 text-sm font-semibold text-white"
+        {/* Toast Feedback */}
+        <AnimatePresence>
+          {toast && (
+            <motion.div
+              role="status"
+              initial={{ opacity: 0, y: 16, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.96 }}
+              transition={{ duration: 0.2 }}
+              className={`no-print fixed bottom-20 right-4 z-50 max-w-sm rounded-xl border px-4 py-3 text-sm font-medium shadow-lg lg:bottom-6 ${
+                toast.tone === 'error'
+                  ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-200'
+                  : 'border-[#CCE5EB] bg-white text-[#15424E] dark:border-[#274B58] dark:bg-[#18333D] dark:text-[#EAF6F8]'
+              }`}
             >
-              Tambahkan Rubrik
-            </button>
-          </div>
-        )}
-
-        {/* ARSIP LAPORAN */}
-        {view === 'arsip' && (
-          <ArchiveList
-            user={user}
-            rubrics={rubrics}
-            onSignIn={async () => {
-              await handleSignIn();
-            }}
-            onOpenReport={(detail) => {
-              setActiveReport(detail);
-              setView('laporan');
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onStartNew={() => {
-              if (activeRubrics[0]) openFillRubric(activeRubrics[0]);
-              else navigate('beranda');
-            }}
-          />
-        )}
-
-        {/* DETAIL LAPORAN / PREVIEW PDF */}
-        {view === 'laporan' && activeReport && (
-          <SubmissionReportView
-            submission={activeReport}
-            onBack={() => navigate('arsip')}
-            canDelete={Boolean(user)}
-            onDelete={handleDeleteSubmission}
-          />
-        )}
-
-        {/* KELOLA RUBRIK */}
-        {view === 'kelola' && (
-          <RubricBuilder
-            rubrics={rubrics}
-            user={user}
-            onSignIn={async () => {
-              await handleSignIn();
-            }}
-            onRubricsChanged={loadRubricsAndStats}
-            onFillRubric={openFillRubric}
-          />
-        )}
-      </main>
-
-      {/* Clean Minimal Footer */}
-      <footer className="no-print relative z-10 border-t border-[#E6DDD8] bg-white/90 backdrop-blur-sm dark:border-[#31262A] dark:bg-[#161012]/90">
-        <div className="mx-auto flex max-w-6xl flex-col items-center justify-between gap-2 px-4 py-6 text-xs text-[#625655] dark:text-[#B6A9A6] sm:flex-row sm:px-6 lg:px-8">
-          <span>PantauRubrik · Platform Pengawasan Kepanitiaan Mahasiswa UPI</span>
-          <span>Data rubrik & laporan tersimpan aman dengan arsip PDF otomatis.</span>
-        </div>
-      </footer>
-
-      {/* Toast Feedback */}
-      {toast && (
-        <div
-          role="status"
-          className={`no-print fixed bottom-20 right-4 z-50 max-w-sm rounded-lg border px-4 py-3 text-sm font-medium shadow-md lg:bottom-6 ${
-            toast.tone === 'error'
-              ? 'border-red-200 bg-red-50 text-[#991B1B] dark:border-red-900 dark:bg-red-950 dark:text-red-200'
-              : 'border-[#E6DDD8] bg-white text-[#1B1314] dark:border-[#31262A] dark:bg-[#1E171A] dark:text-[#F5F1EE]'
-          }`}
-        >
-          {toast.message}
-        </div>
-      )}
+              {toast.message}
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     </MotionConfig>
   );

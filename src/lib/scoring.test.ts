@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   calculateRubricScore,
+  calculateSupervisorAverages,
   evaluateSafeExpression,
   resolveGrade,
   validateRubricDraft,
 } from './scoring.ts';
+import { formatGradeLegendLines } from './pdfExport.ts';
 import type { Rubric } from './types.ts';
 
 const baseThresholds = [
@@ -184,4 +186,114 @@ test('validateRubricDraft flags missing fields and invalid custom formula', () =
     components: [{ code: 'K1', title: 'Komp 1', weight: 100, items: [] }],
   });
   assert.ok(errs.length >= 4);
+});
+
+test('strict PDF grade thresholds classify exact boundary scores to lower tier', () => {
+  const pdfThresholds = [
+    { letter: 'A', label: 'Sangat Baik', minScore: 80, exclusiveMin: true, tone: 'emerald' as const },
+    { letter: 'B', label: 'Baik', minScore: 70, exclusiveMin: true, tone: 'sky' as const },
+    { letter: 'C', label: 'Cukup', minScore: 60, exclusiveMin: true, tone: 'amber' as const },
+    { letter: 'D', label: 'Kurang', minScore: 50, exclusiveMin: true, tone: 'rose' as const },
+    { letter: 'E', label: 'Sangat Kurang', minScore: 0, tone: 'rose' as const },
+  ];
+
+  assert.equal(resolveGrade(100, pdfThresholds).letter, 'A');
+  assert.equal(resolveGrade(80.01, pdfThresholds).letter, 'A');
+  assert.equal(resolveGrade(80, pdfThresholds).letter, 'B');
+  assert.equal(resolveGrade(70.01, pdfThresholds).letter, 'B');
+  assert.equal(resolveGrade(70, pdfThresholds).letter, 'C');
+  assert.equal(resolveGrade(60.01, pdfThresholds).letter, 'C');
+  assert.equal(resolveGrade(60, pdfThresholds).letter, 'D');
+  assert.equal(resolveGrade(50.01, pdfThresholds).letter, 'D');
+  assert.equal(resolveGrade(50, pdfThresholds).letter, 'E');
+  assert.equal(resolveGrade(0, pdfThresholds).letter, 'E');
+
+  const lines = formatGradeLegendLines(pdfThresholds, 100);
+  assert.deepEqual(lines, [
+    'A: 80 < N <= 100 (Sangat Baik)',
+    'B: 70 < N <= 80 (Baik)',
+    'C: 60 < N <= 70 (Cukup)',
+    'D: 50 < N <= 60 (Kurang)',
+    'E: N <= 50 (Sangat Kurang)',
+  ]);
+});
+
+test('calculateSupervisorAverages computes multi-supervisor Nilai Akhir with strict PDF grades', () => {
+  const pdfThresholds = [
+    { letter: 'A', label: 'Sangat Baik', minScore: 80, exclusiveMin: true, tone: 'emerald' as const },
+    { letter: 'B', label: 'Baik', minScore: 70, exclusiveMin: true, tone: 'sky' as const },
+    { letter: 'C', label: 'Cukup', minScore: 60, exclusiveMin: true, tone: 'amber' as const },
+    { letter: 'D', label: 'Kurang', minScore: 50, exclusiveMin: true, tone: 'rose' as const },
+    { letter: 'E', label: 'Sangat Kurang', minScore: 0, tone: 'rose' as const },
+  ];
+
+  const recaps = calculateSupervisorAverages([
+    {
+      id: 1,
+      submissionCode: 'LAP-1',
+      rubricId: 10,
+      rubricCode: 'OPREC-ACARA',
+      rubricTitle: 'Divisi Acara',
+      committeeName: 'Open Recruitment x Open House',
+      assessorName: 'Nadia',
+      assessmentDate: '2026-12-22',
+      finalScore: 80,
+      scaleMax: 100,
+      passingScore: 70,
+      gradeThresholds: pdfThresholds,
+      gradeLetter: 'B',
+      gradeLabel: 'Baik',
+      canOpen: true,
+    },
+    {
+      id: 2,
+      submissionCode: 'LAP-2',
+      rubricId: 10,
+      rubricCode: 'OPREC-ACARA',
+      rubricTitle: 'Divisi Acara',
+      committeeName: 'open recruitment x open house',
+      assessorName: 'Raka',
+      assessmentDate: '2026-12-22',
+      finalScore: 90,
+      scaleMax: 100,
+      passingScore: 70,
+      gradeThresholds: pdfThresholds,
+      gradeLetter: 'A',
+      gradeLabel: 'Sangat Baik',
+      canOpen: false,
+    },
+    {
+      id: 3,
+      submissionCode: 'LAP-3',
+      rubricId: 11,
+      rubricCode: 'OPREC-KONS',
+      rubricTitle: 'Divisi Konsumsi',
+      committeeName: 'Open Recruitment x Open House',
+      assessorName: 'Siti',
+      assessmentDate: '2026-12-22',
+      finalScore: 80,
+      scaleMax: 100,
+      passingScore: 70,
+      gradeThresholds: pdfThresholds,
+      gradeLetter: 'B',
+      gradeLabel: 'Baik',
+      canOpen: true,
+    },
+  ]);
+
+  assert.equal(recaps.length, 2);
+
+  const acara = recaps.find((r) => r.rubricCode === 'OPREC-ACARA')!;
+  assert.equal(acara.supervisorCount, 2);
+  assert.equal(acara.sumScores, 170);
+  assert.equal(acara.averageScore, 85);
+  assert.equal(acara.gradeLetter, 'A');
+  assert.equal(acara.formulaText, '(80 + 90) ÷ 2 = 85');
+
+  const kons = recaps.find((r) => r.rubricCode === 'OPREC-KONS')!;
+  assert.equal(kons.supervisorCount, 1);
+  assert.equal(kons.averageScore, 80);
+  // Exact 80 must be B under strict PDF rules
+  assert.equal(kons.gradeLetter, 'B');
+  assert.equal(kons.formulaText, '80 ÷ 1 = 80');
 });

@@ -6,6 +6,8 @@ import {
   type RubricComponent,
   type RubricItem,
   type ScoringResult,
+  type SupervisorRecap,
+  type SupervisorRecapEntry,
 } from './types.js';
 
 /**
@@ -220,7 +222,8 @@ export function resolveGrade(
       : [...DEFAULT_GRADE_THRESHOLDS].sort((a, b) => b.minScore - a.minScore);
 
   for (const tier of list) {
-    if (score >= tier.minScore) {
+    const matched = tier.exclusiveMin ? score > tier.minScore : score >= tier.minScore;
+    if (matched) {
       return tier;
     }
   }
@@ -500,4 +503,109 @@ export function formatDateId(isoDate: string): string {
 export function buildSubmissionCode(dateStr: string, seq: number): string {
   const cleanDate = (dateStr || new Date().toISOString().slice(0, 10)).replace(/[^0-9]/g, '').slice(0, 8);
   return `LAP-${cleanDate}-${String(seq).padStart(4, '0')}`;
+}
+
+export interface SupervisorSubmissionInput {
+  id: number;
+  submissionCode: string;
+  rubricId: number;
+  rubricCode: string;
+  rubricTitle: string;
+  committeeName: string;
+  assessorName: string;
+  assessmentDate: string;
+  finalScore: number;
+  scaleMax: number;
+  passingScore: number;
+  gradeThresholds: GradeThreshold[];
+  gradeLetter: string;
+  gradeLabel: string;
+  canOpen: boolean;
+}
+
+/**
+ * Computes multi-supervisor average final scores ("Nilai Akhir = Σ Nilai ÷ Σ Pengawas")
+ * grouped by rubricId and normalized committeeName (case-insensitive).
+ */
+export function calculateSupervisorAverages(
+  rows: SupervisorSubmissionInput[],
+): SupervisorRecap[] {
+  const groups = new Map<
+    string,
+    {
+      rubricId: number;
+      rubricCode: string;
+      rubricTitle: string;
+      committeeName: string;
+      scaleMax: number;
+      passingScore: number;
+      gradeThresholds: GradeThreshold[];
+      entries: SupervisorRecapEntry[];
+    }
+  >();
+
+  for (const row of rows) {
+    const committeeDisplay = row.committeeName.trim() || 'Umum';
+    const key = `${row.rubricId}::${committeeDisplay.toLowerCase()}`;
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        rubricId: row.rubricId,
+        rubricCode: row.rubricCode,
+        rubricTitle: row.rubricTitle,
+        committeeName: committeeDisplay,
+        scaleMax: row.scaleMax > 0 ? row.scaleMax : 100,
+        passingScore: Number.isFinite(row.passingScore) ? row.passingScore : 70,
+        gradeThresholds: row.gradeThresholds,
+        entries: [],
+      };
+      groups.set(key, group);
+    }
+    group.entries.push({
+      submissionId: row.id,
+      submissionCode: row.submissionCode,
+      assessorName: row.assessorName,
+      assessmentDate: row.assessmentDate,
+      finalScore: round2(row.finalScore),
+      gradeLetter: row.gradeLetter,
+      gradeLabel: row.gradeLabel,
+      canOpen: row.canOpen,
+    });
+  }
+
+  const results: SupervisorRecap[] = [];
+  for (const group of groups.values()) {
+    const supervisorCount = group.entries.length;
+    if (supervisorCount === 0) continue;
+    const sumScores = round2(group.entries.reduce((acc, e) => acc + e.finalScore, 0));
+    const averageScore = round2(sumScores / supervisorCount);
+    const grade = resolveGrade(averageScore, group.gradeThresholds);
+    const passed = averageScore >= group.passingScore;
+    const terms = group.entries.map((e) => formatScore(e.finalScore)).join(' + ');
+    const formulaText =
+      supervisorCount > 1
+        ? `(${terms}) ÷ ${supervisorCount} = ${formatScore(averageScore)}`
+        : `${terms} ÷ 1 = ${formatScore(averageScore)}`;
+
+    results.push({
+      rubricId: group.rubricId,
+      rubricCode: group.rubricCode,
+      rubricTitle: group.rubricTitle,
+      committeeName: group.committeeName,
+      scaleMax: group.scaleMax,
+      passingScore: group.passingScore,
+      gradeThresholds: group.gradeThresholds,
+      supervisorCount,
+      sumScores,
+      averageScore,
+      gradeLetter: grade.letter,
+      gradeLabel: grade.label,
+      gradeTone: grade.tone,
+      passed,
+      formulaText,
+      entries: group.entries,
+    });
+  }
+
+  return results.sort((a, b) => a.rubricCode.localeCompare(b.rubricCode) || a.committeeName.localeCompare(b.committeeName));
 }

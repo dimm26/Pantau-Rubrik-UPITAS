@@ -10,10 +10,14 @@ import {
   ImagePlus,
   Loader2,
   Paperclip,
+  Plus,
   Save,
   Trash2,
+  Users,
+  X,
 } from 'lucide-react';
 import {
+  calculateEvaluatedPeopleSummary,
   calculateRubricScore,
   formatScore,
   getItemScoreKey,
@@ -28,6 +32,7 @@ import { SignaturePad } from './SignaturePad.tsx';
 import {
   FORMULA_LABELS,
   type AuthUserProfile,
+  type EvaluatedPersonInput,
   type Rubric,
   type RubricItem,
   type SubmissionAttachment,
@@ -69,8 +74,14 @@ export function RubricFiller({
   const [assessorNim, setAssessorNim] = useState('');
   const [assessmentDate, setAssessmentDate] = useState(todayStr);
   const [committeeName, setCommitteeName] = useState(rubric.category || '');
-  const [scores, setScores] = useState<Record<string, number>>({});
-  const [itemNotes, setItemNotes] = useState<Record<string, string>>({});
+  const [singleScores, setSingleScores] = useState<Record<string, number>>({});
+  const [singleItemNotes, setSingleItemNotes] = useState<Record<string, string>>({});
+  const [people, setPeople] = useState<EvaluatedPersonInput[]>([]);
+  const [activePersonId, setActivePersonId] = useState<string | null>(null);
+  const [showAddPerson, setShowAddPerson] = useState(false);
+  const [newPersonName, setNewPersonName] = useState('');
+  const [newPersonRole, setNewPersonRole] = useState('');
+  const [addPersonError, setAddPersonError] = useState('');
   const [openNoteKeys, setOpenNoteKeys] = useState<Record<string, boolean>>({});
   const [generalNotes, setGeneralNotes] = useState('');
   const [findings, setFindings] = useState('');
@@ -84,15 +95,91 @@ export function RubricFiller({
   const [uploadError, setUploadError] = useState('');
   const [submitAttempted, setSubmitAttempted] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const newPersonInputRef = useRef<HTMLInputElement | null>(null);
+
+  const isMultiPersonMode = people.length > 0;
+  const activePerson = useMemo(
+    () => (isMultiPersonMode ? (people.find((p) => p.id === activePersonId) ?? people[0]) : null),
+    [isMultiPersonMode, people, activePersonId],
+  );
+  const scores = activePerson ? activePerson.scores : singleScores;
+  const itemNotes = activePerson ? activePerson.itemNotes : singleItemNotes;
 
   const scoring = useMemo(
     () => calculateRubricScore(rubric, scores),
     [rubric, scores],
   );
 
+  const peopleSummary = useMemo(
+    () => (isMultiPersonMode ? calculateEvaluatedPeopleSummary(rubric, people) : null),
+    [isMultiPersonMode, rubric, people],
+  );
+
+  const handleOpenAddPerson = () => {
+    setShowAddPerson(true);
+    setAddPersonError('');
+    setTimeout(() => newPersonInputRef.current?.focus(), 40);
+  };
+
+  const handleAddPerson = () => {
+    const cleanName = newPersonName.trim();
+    if (cleanName.length < 1) {
+      setAddPersonError('Masukkan nama orang terlebih dahulu.');
+      newPersonInputRef.current?.focus();
+      return;
+    }
+    const newId = `person-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const newEntry: EvaluatedPersonInput = {
+      id: newId,
+      name: cleanName,
+      roleLabel: newPersonRole.trim(),
+      scores: {},
+      itemNotes: {},
+    };
+
+    setPeople((prev) => {
+      if (prev.length === 0) {
+        const hasDraftScores = Object.keys(singleScores).length > 0;
+        if (hasDraftScores) {
+          return [
+            {
+              id: `person-draft-${Date.now()}`,
+              name: 'Orang 1',
+              roleLabel: '',
+              scores: { ...singleScores },
+              itemNotes: { ...singleItemNotes },
+            },
+            newEntry,
+          ];
+        }
+        return [newEntry];
+      }
+      return [...prev, newEntry];
+    });
+    setActivePersonId(newId);
+    setNewPersonName('');
+    setNewPersonRole('');
+    setAddPersonError('');
+    setShowAddPerson(false);
+    setOpenNoteKeys({});
+  };
+
+  const handleRemovePerson = (id: string) => {
+    setPeople((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      if (next.length === 0) {
+        setActivePersonId(null);
+      } else if (activePersonId === id) {
+        setActivePersonId(next[0].id);
+      }
+      return next;
+    });
+    setOpenNoteKeys({});
+  };
+
   const handleScoreChange = (item: RubricItem, rawVal: number | null) => {
     const key = getItemScoreKey(item);
-    setScores((prev) => {
+    const applyUpdate = (prev: Record<string, number>) => {
       if (rawVal === null || !Number.isFinite(rawVal)) {
         const next = { ...prev };
         delete next[key];
@@ -100,14 +187,40 @@ export function RubricFiller({
       }
       const clamped = Math.min(Math.max(rawVal, item.minScore), item.maxScore);
       return { ...prev, [key]: clamped };
-    });
+    };
+
+    if (activePerson) {
+      setPeople((prev) =>
+        prev.map((p) => (p.id === activePerson.id ? { ...p, scores: applyUpdate(p.scores) } : p)),
+      );
+    } else {
+      setSingleScores(applyUpdate);
+    }
+  };
+
+  const handleItemNoteChange = (key: string, note: string) => {
+    if (activePerson) {
+      setPeople((prev) =>
+        prev.map((p) =>
+          p.id === activePerson.id ? { ...p, itemNotes: { ...p.itemNotes, [key]: note } } : p,
+        ),
+      );
+    } else {
+      setSingleItemNotes((prev) => ({ ...prev, [key]: note }));
+    }
   };
 
   const handleRubricSwitch = (newId: number) => {
     const target = availableRubrics.find((r) => r.id === newId);
     if (!target || target.id === rubric.id) return;
-    setScores({});
-    setItemNotes({});
+    setSingleScores({});
+    setSingleItemNotes({});
+    setPeople([]);
+    setActivePersonId(null);
+    setShowAddPerson(false);
+    setNewPersonName('');
+    setNewPersonRole('');
+    setOpenNoteKeys({});
     setFormErrors([]);
     setSubmitAttempted(false);
     onSelectRubric(target);
@@ -143,11 +256,25 @@ export function RubricFiller({
     if (assessorName.trim().length < 2) errs.push('Nama lengkap pengawas wajib diisi.');
     if (assessorNim.trim().length < 3) errs.push('NIM wajib diisi.');
     if (!/^\d{4}-\d{2}-\d{2}$/.test(assessmentDate)) errs.push('Tanggal pengisian wajib dipilih.');
-    if (scoring.formulaError) errs.push(`Rumus rubrik tidak valid: ${scoring.formulaError}`);
-    if (scoring.requiredMissing.length > 0) {
-      errs.push(
-        `Masih ada ${scoring.requiredMissing.length} indikator wajib yang belum diberi nilai (${scoring.requiredMissing.slice(0, 4).join(', ')}${scoring.requiredMissing.length > 4 ? ', ...' : ''}).`,
-      );
+
+    if (isMultiPersonMode && peopleSummary) {
+      if (peopleSummary.formulaError) {
+        errs.push(`Rumus rubrik tidak valid: ${peopleSummary.formulaError}`);
+      }
+      if (peopleSummary.incompletePeople.length > 0) {
+        const first = peopleSummary.incompletePeople[0];
+        setActivePersonId(first.id);
+        errs.push(
+          `Penilaian untuk "${first.name}" belum lengkap (${first.missingCount} indikator wajib belum diisi: ${first.missingCodes.slice(0, 4).join(', ')}${first.missingCodes.length > 4 ? ', ...' : ''}).`,
+        );
+      }
+    } else {
+      if (scoring.formulaError) errs.push(`Rumus rubrik tidak valid: ${scoring.formulaError}`);
+      if (scoring.requiredMissing.length > 0) {
+        errs.push(
+          `Masih ada ${scoring.requiredMissing.length} indikator wajib yang belum diberi nilai (${scoring.requiredMissing.slice(0, 4).join(', ')}${scoring.requiredMissing.length > 4 ? ', ...' : ''}).`,
+        );
+      }
     }
     if (!signatureDataUrl) {
       errs.push('Tanda tangan digital wajib digambar sebelum menyimpan.');
@@ -189,6 +316,7 @@ export function RubricFiller({
           committeeName: committeeName.trim() || rubric.category || '',
           scores,
           itemNotes,
+          ...(isMultiPersonMode ? { evaluatedPeople: people } : {}),
           generalNotes,
           findings,
           recommendations,
@@ -386,12 +514,201 @@ export function RubricFiller({
             </div>
           </section>
 
+          {/* Daftar Orang yang Dinilai (manual + button) */}
+          <section className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]">
+            <div className="h-1 w-full bg-[#D87EA7]" aria-hidden="true" />
+            <div className="p-5 sm:p-6">
+              <div className="flex flex-col gap-3 sm:flex-row sm:flex-nowrap sm:items-center sm:justify-between">
+                <div className="flex min-w-0 flex-1 items-start gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#63BAC9] text-white shadow-sm">
+                    <Users className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="font-serif-display text-lg font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                      Daftar Orang yang Dinilai
+                    </h2>
+                    <p className="text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                      {isMultiPersonMode
+                        ? `${people.length} orang ditambahkan · Pilih nama untuk memberi nilai, hasil & rata-rata terhitung otomatis.`
+                        : 'Opsional: klik tombol + untuk menambahkan orang secara manual dan menilai tiap orang satu per satu.'}
+                    </p>
+                  </div>
+                </div>
+                <motion.button
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.95 }}
+                  type="button"
+                  onClick={handleOpenAddPerson}
+                  data-testid="add-person-button"
+                  aria-label="Tambah orang untuk dinilai"
+                  className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[#D87EA7] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] whitespace-nowrap"
+                >
+                  <Plus className="h-4 w-4 stroke-[2.5]" />
+                  <span>Tambah Orang</span>
+                </motion.button>
+              </div>
+
+              {showAddPerson && (
+                <div className="mt-4 rounded-xl border border-[#CCE5EB] bg-white p-3.5 dark:border-[#274B58] dark:bg-[#0F2026]">
+                  <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+                    <div className="flex-1">
+                      <label
+                        htmlFor="new-person-name"
+                        className="mb-1 block text-xs font-semibold text-[#15424E] dark:text-[#EAF6F8]"
+                      >
+                        Nama Orang <span className="text-[#C46390]">*</span>
+                      </label>
+                      <input
+                        ref={newPersonInputRef}
+                        id="new-person-name"
+                        type="text"
+                        value={newPersonName}
+                        onChange={(e) => {
+                          setNewPersonName(e.target.value);
+                          if (addPersonError) setAddPersonError('');
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddPerson();
+                          }
+                        }}
+                        placeholder="Contoh: Budi Santoso"
+                        className={`${INPUT_BASE} border-[#CCE5EB] py-2 dark:border-[#274B58]`}
+                      />
+                    </div>
+                    <div className="sm:w-44">
+                      <label
+                        htmlFor="new-person-role"
+                        className="mb-1 block text-xs font-semibold text-[#15424E] dark:text-[#EAF6F8]"
+                      >
+                        Peran (Opsional)
+                      </label>
+                      <input
+                        id="new-person-role"
+                        type="text"
+                        value={newPersonRole}
+                        onChange={(e) => setNewPersonRole(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            handleAddPerson();
+                          }
+                        }}
+                        placeholder="Mis. MC / Anggota"
+                        className={`${INPUT_BASE} border-[#CCE5EB] py-2 dark:border-[#274B58]`}
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={handleAddPerson}
+                        data-testid="confirm-add-person"
+                        className="inline-flex min-h-[38px] items-center justify-center rounded-xl bg-[#63BAC9] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#49A5B6] whitespace-nowrap"
+                      >
+                        Tambahkan
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowAddPerson(false);
+                          setNewPersonName('');
+                          setNewPersonRole('');
+                          setAddPersonError('');
+                        }}
+                        aria-label="Batal tambah orang"
+                        className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[#CCE5EB] text-[#4C717B] transition-colors hover:bg-[#EFF9FB] dark:border-[#274B58] dark:text-[#9FC2CC]"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+                  </div>
+                  {addPersonError && (
+                    <p className="mt-1.5 text-xs font-medium text-rose-700 dark:text-rose-300">
+                      {addPersonError}
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {peopleSummary && peopleSummary.peopleResults.length > 0 && (
+                <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
+                  {peopleSummary.peopleResults.map((person, idx) => {
+                    const isSelected = activePerson?.id === person.id;
+                    const initial = (person.name.trim()[0] || '?').toUpperCase();
+                    const isRose = idx % 2 === 1;
+                    return (
+                      <div
+                        key={person.id}
+                        className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 transition-all ${
+                          isSelected
+                            ? 'border-[#D87EA7] bg-white ring-2 ring-[#D87EA7]/25 dark:border-[#D87EA7] dark:bg-[#0F2026]'
+                            : 'border-[#CCE5EB] bg-white/80 hover:border-[#63BAC9] dark:border-[#274B58] dark:bg-[#0F2026]/80'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setActivePersonId(person.id);
+                            setOpenNoteKeys({});
+                          }}
+                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        >
+                          <span
+                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-bold text-white ${
+                              isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+                            }`}
+                          >
+                            {initial}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate text-sm font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                              {person.name}
+                            </span>
+                            <span className="block truncate text-[11px] text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                              {person.roleLabel ? `${person.roleLabel} · ` : ''}
+                              {person.answeredItems}/{person.totalItems} terisi
+                            </span>
+                          </span>
+                          <span className="shrink-0 text-right">
+                            <span className="block font-mono text-base font-bold leading-none text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
+                              {person.answeredItems > 0 ? formatScore(person.finalScore) : '—'}
+                            </span>
+                            <span className="mt-0.5 block text-[11px] font-semibold text-[#C46390] dark:text-[#E69EC0]">
+                              {person.answeredItems > 0 ? `Predikat ${person.gradeLetter}` : 'Belum dinilai'}
+                            </span>
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleRemovePerson(person.id)}
+                          aria-label={`Hapus ${person.name}`}
+                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[#7FA2AD] transition-colors hover:bg-rose-50 hover:text-rose-700 dark:hover:bg-rose-950/40 dark:hover:text-rose-300"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </section>
+
           {/* 2. Komponen & Indikator Penilaian */}
           <section className="space-y-4">
-            <div className="flex items-baseline justify-between gap-2">
-              <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
-                2. Penilaian Indikator
-              </h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                  2. Penilaian Indikator
+                </h2>
+                {activePerson && (
+                  <span className="rounded-full bg-[#D87EA7]/15 px-3 py-0.5 text-xs font-semibold text-[#B84F80] dark:bg-[#D87EA7]/20 dark:text-[#EC9BC1]">
+                    Menilai: {activePerson.name}
+                    {activePerson.roleLabel ? ` (${activePerson.roleLabel})` : ''}
+                  </span>
+                )}
+              </div>
               <span className="font-mono text-xs font-medium text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
                 {scoring.answeredItems} / {scoring.totalItems} terisi
               </span>
@@ -581,9 +898,7 @@ export function RubricFiller({
                               <input
                                 type="text"
                                 value={itemNotes[key] || ''}
-                                onChange={(e) =>
-                                  setItemNotes((prev) => ({ ...prev, [key]: e.target.value }))
-                                }
+                                onChange={(e) => handleItemNoteChange(key, e.target.value)}
                                 placeholder="Contoh: Briefing dimulai terlambat 10 menit karena kendala audio."
                                 className="mt-2 w-full rounded-xl border border-[#CCE5EB] bg-[#EFF9FB] px-3 py-2 text-xs text-[#15424E] placeholder:text-[#7FA2AD] focus:border-[#63BAC9] focus:bg-white focus:outline-none dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8]"
                               />
@@ -809,121 +1124,195 @@ export function RubricFiller({
               className="h-1.5 w-full bg-gradient-to-r from-[#63BAC9] via-[#9AD4DE] to-[#D87EA7]"
             />
             <div className="p-6">
-              <p className="text-xs font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
-                Hasil Perhitungan Otomatis
-              </p>
-
-              <div className="mt-2 flex items-baseline gap-2">
-                <span
-                  data-testid="live-final-score"
-                  className="font-mono text-5xl font-bold tracking-tight text-[#15424E] tabular-nums dark:text-[#EAF6F8]"
-                >
-                  {formatScore(scoring.finalScore)}
-                </span>
-                <span className="font-mono text-sm text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
-                  / {formatScore(rubric.scaleMax)}
-                </span>
-              </div>
-
-              <div className="mt-2 flex items-center justify-between gap-2 text-sm">
-                <span
-                  data-testid="live-grade-label"
-                  className={`font-semibold ${GRADE_TONE_CLASSES[scoring.gradeTone] || 'text-[#15424E] dark:text-[#EAF6F8]'}`}
-                >
-                  Predikat {scoring.gradeLetter} · {scoring.gradeLabel}
-                </span>
-              </div>
-
-              <p className="mt-1 text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
-                Total skor mentah: <strong className="font-mono text-[#15424E] dark:text-[#EAF6F8]">{formatScore(scoring.rawScore)}</strong> / {formatScore(scoring.maxPossibleScore)}
-              </p>
-              <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
-                {scoring.passed
-                  ? `Memenuhi batas minimal (${formatScore(rubric.passingScore)})`
-                  : `Di bawah batas minimal (${formatScore(rubric.passingScore)})`}
-              </p>
-
-              {/* Completion Bar */}
-              <div className="mt-5">
-                <div className="flex justify-between text-xs text-[#4C717B] dark:text-[#9FC2CC]">
-                  <span>Kelengkapan pengisian</span>
-                  <span className="font-mono font-semibold tabular-nums">
-                    {scoring.answeredItems}/{scoring.totalItems} ({progressPct}%)
-                  </span>
-                </div>
-                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#CCE5EB] dark:bg-[#0F2026]">
-                  <motion.div
-                    initial={false}
-                    animate={{ width: `${progressPct}%` }}
-                    transition={{ type: 'spring', stiffness: 260, damping: 28 }}
-                    className="h-full rounded-full bg-gradient-to-r from-[#63BAC9] to-[#D87EA7]"
-                  />
-                </div>
-              </div>
-
-              {/* Per-component Breakdown */}
-              <div className="mt-5 space-y-2.5 border-t border-[#CCE5EB] pt-4 dark:border-[#274B58]">
-                <p className="text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
-                  Rincian Nilai per Bagian
-                </p>
-                {scoring.componentResults.map((c) => (
-                  <div key={c.componentCode} className="space-y-0.5">
-                    <div className="flex items-baseline justify-between gap-2 text-xs">
-                      <span className="truncate font-semibold text-[#15424E] dark:text-[#EAF6F8]">
-                        {c.componentCode}. {c.componentTitle}
-                      </span>
-                      <span className="shrink-0 font-mono font-bold text-[#B84F80] tabular-nums dark:text-[#EC9BC1]">
-                        {formatScore(c.normalizedScore)}
-                      </span>
-                    </div>
-                    <div className="flex justify-between text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
-                      <span>{c.answeredCount}/{c.totalCount} indikator</span>
-                      <span className="font-mono tabular-nums">
-                        {formatScore(c.rawTotal)}/{formatScore(c.maxTotal)}
-                      </span>
-                    </div>
+              {peopleSummary && peopleSummary.personCount > 1 ? (
+                <>
+                  <p className="text-xs font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
+                    Rata-Rata Nilai ({peopleSummary.personCount} Orang)
+                  </p>
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span
+                      data-testid="live-final-score"
+                      className="font-mono text-5xl font-bold tracking-tight text-[#15424E] tabular-nums dark:text-[#EAF6F8]"
+                    >
+                      {formatScore(peopleSummary.averageScore)}
+                    </span>
+                    <span className="font-mono text-sm text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                      / {formatScore(rubric.scaleMax)}
+                    </span>
                   </div>
-                ))}
-              </div>
+                  <div className="mt-2 flex items-center justify-between gap-2 text-sm">
+                    <span
+                      data-testid="live-grade-label"
+                      className={`font-semibold ${GRADE_TONE_CLASSES[peopleSummary.gradeTone] || 'text-[#15424E] dark:text-[#EAF6F8]'}`}
+                    >
+                      Predikat {peopleSummary.gradeLetter} · {peopleSummary.gradeLabel}
+                    </span>
+                  </div>
+                  <p className="mt-1 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                    {peopleSummary.passed
+                      ? `Memenuhi batas minimal (${formatScore(rubric.passingScore)})`
+                      : `Di bawah batas minimal (${formatScore(rubric.passingScore)})`}
+                  </p>
 
-              {/* Per-indicator Live Tally */}
-              <div className="mt-4 max-h-44 space-y-1.5 overflow-y-auto border-t border-[#CCE5EB] pt-3 dark:border-[#274B58]">
-                <p className="text-[11px] font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
-                  Ringkasan per Indikator
-                </p>
-                {rubric.components.flatMap((comp) =>
-                  comp.items.map((item) => {
-                    const key = getItemScoreKey(item);
-                    const val = scores[key];
-                    return (
-                      <div
-                        key={key}
-                        className="flex items-center justify-between gap-2 text-[11px]"
-                      >
-                        <span className="truncate text-[#4C717B] dark:text-[#9FC2CC]">
-                          <strong className="font-mono text-[#15424E] dark:text-[#EAF6F8]">
-                            {item.code}
-                          </strong>{' '}
-                          {item.indicator.split('\n')[0]}
-                        </span>
-                        <span
-                          className={`shrink-0 font-mono font-semibold tabular-nums ${
-                            val !== undefined
-                              ? 'text-[#287D8D] dark:text-[#7CD0DE]'
-                              : 'text-[#89A7B0] dark:text-[#5F838E]'
+                  {/* Per-person Live Recap */}
+                  <div className="mt-4 space-y-1.5 border-t border-[#CCE5EB] pt-3 dark:border-[#274B58]">
+                    <p className="text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
+                      Nilai per Orang
+                    </p>
+                    {peopleSummary.peopleResults.map((p) => {
+                      const isSel = activePerson?.id === p.id;
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => {
+                            setActivePersonId(p.id);
+                            setOpenNoteKeys({});
+                          }}
+                          className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
+                            isSel
+                              ? 'bg-white font-semibold text-[#15424E] shadow-xs dark:bg-[#0F2026] dark:text-[#EAF6F8]'
+                              : 'text-[#4C717B] hover:bg-white/60 dark:text-[#9FC2CC] dark:hover:bg-[#0F2026]/50'
                           }`}
                         >
-                          {val !== undefined ? `${formatScore(val)}/${formatScore(item.maxScore)}` : '—'}
-                        </span>
-                      </div>
-                    );
-                  }),
-                )}
-              </div>
+                          <span className="truncate">{p.name}</span>
+                          <span className="shrink-0 font-mono font-bold tabular-nums">
+                            {p.answeredItems > 0 ? `${formatScore(p.finalScore)} (${p.gradeLetter})` : '—'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
 
-              <p className="mt-4 rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-[#4C717B] tabular-nums dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
-                {scoring.formulaSummary}
-              </p>
+                  <p className="mt-4 rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-[#4C717B] tabular-nums dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
+                    {peopleSummary.formulaSummary}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="text-xs font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
+                    {activePerson
+                      ? `Nilai Otomatis · ${activePerson.name}`
+                      : 'Hasil Perhitungan Otomatis'}
+                  </p>
+
+                  <div className="mt-2 flex items-baseline gap-2">
+                    <span
+                      data-testid="live-final-score"
+                      className="font-mono text-5xl font-bold tracking-tight text-[#15424E] tabular-nums dark:text-[#EAF6F8]"
+                    >
+                      {formatScore(scoring.finalScore)}
+                    </span>
+                    <span className="font-mono text-sm text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                      / {formatScore(rubric.scaleMax)}
+                    </span>
+                  </div>
+
+                  <div className="mt-2 flex items-center justify-between gap-2 text-sm">
+                    <span
+                      data-testid="live-grade-label"
+                      className={`font-semibold ${GRADE_TONE_CLASSES[scoring.gradeTone] || 'text-[#15424E] dark:text-[#EAF6F8]'}`}
+                    >
+                      Predikat {scoring.gradeLetter} · {scoring.gradeLabel}
+                    </span>
+                  </div>
+
+                  <p className="mt-1 text-xs text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                    Total skor mentah:{' '}
+                    <strong className="font-mono text-[#15424E] dark:text-[#EAF6F8]">
+                      {formatScore(scoring.rawScore)}
+                    </strong>{' '}
+                    / {formatScore(scoring.maxPossibleScore)}
+                  </p>
+                  <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                    {scoring.passed
+                      ? `Memenuhi batas minimal (${formatScore(rubric.passingScore)})`
+                      : `Di bawah batas minimal (${formatScore(rubric.passingScore)})`}
+                  </p>
+
+                  {/* Completion Bar */}
+                  <div className="mt-5">
+                    <div className="flex justify-between text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                      <span>Kelengkapan pengisian</span>
+                      <span className="font-mono font-semibold tabular-nums">
+                        {scoring.answeredItems}/{scoring.totalItems} ({progressPct}%)
+                      </span>
+                    </div>
+                    <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-[#CCE5EB] dark:bg-[#0F2026]">
+                      <motion.div
+                        initial={false}
+                        animate={{ width: `${progressPct}%` }}
+                        transition={{ type: 'spring', stiffness: 260, damping: 28 }}
+                        className="h-full rounded-full bg-gradient-to-r from-[#63BAC9] to-[#D87EA7]"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Per-component Breakdown */}
+                  <div className="mt-5 space-y-2.5 border-t border-[#CCE5EB] pt-4 dark:border-[#274B58]">
+                    <p className="text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
+                      Rincian Nilai per Bagian
+                    </p>
+                    {scoring.componentResults.map((c) => (
+                      <div key={c.componentCode} className="space-y-0.5">
+                        <div className="flex items-baseline justify-between gap-2 text-xs">
+                          <span className="truncate font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                            {c.componentCode}. {c.componentTitle}
+                          </span>
+                          <span className="shrink-0 font-mono font-bold text-[#B84F80] tabular-nums dark:text-[#EC9BC1]">
+                            {formatScore(c.normalizedScore)}
+                          </span>
+                        </div>
+                        <div className="flex justify-between text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
+                          <span>{c.answeredCount}/{c.totalCount} indikator</span>
+                          <span className="font-mono tabular-nums">
+                            {formatScore(c.rawTotal)}/{formatScore(c.maxTotal)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+
+                  {/* Per-indicator Live Tally */}
+                  <div className="mt-4 max-h-44 space-y-1.5 overflow-y-auto border-t border-[#CCE5EB] pt-3 dark:border-[#274B58]">
+                    <p className="text-[11px] font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
+                      Ringkasan per Indikator
+                    </p>
+                    {rubric.components.flatMap((comp) =>
+                      comp.items.map((item) => {
+                        const key = getItemScoreKey(item);
+                        const val = scores[key];
+                        return (
+                          <div
+                            key={key}
+                            className="flex items-center justify-between gap-2 text-[11px]"
+                          >
+                            <span className="truncate text-[#4C717B] dark:text-[#9FC2CC]">
+                              <strong className="font-mono text-[#15424E] dark:text-[#EAF6F8]">
+                                {item.code}
+                              </strong>{' '}
+                              {item.indicator.split('\n')[0]}
+                            </span>
+                            <span
+                              className={`shrink-0 font-mono font-semibold tabular-nums ${
+                                val !== undefined
+                                  ? 'text-[#287D8D] dark:text-[#7CD0DE]'
+                                  : 'text-[#89A7B0] dark:text-[#5F838E]'
+                              }`}
+                            >
+                              {val !== undefined ? `${formatScore(val)}/${formatScore(item.maxScore)}` : '—'}
+                            </span>
+                          </div>
+                        );
+                      }),
+                    )}
+                  </div>
+
+                  <p className="mt-4 rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-[#4C717B] tabular-nums dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
+                    {scoring.formulaSummary}
+                  </p>
+                </>
+              )}
 
               <motion.button
                 whileHover={{ y: -1 }}
@@ -960,10 +1349,12 @@ export function RubricFiller({
         <div className="mx-auto flex max-w-2xl items-center justify-between gap-3">
           <div className="min-w-0">
             <p className="text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
-              Nilai Akhir · {scoring.gradeLetter} ({scoring.answeredItems}/{scoring.totalItems})
+              {peopleSummary && peopleSummary.personCount > 1
+                ? `Rata-rata ${peopleSummary.personCount} orang · ${peopleSummary.gradeLetter}`
+                : `Nilai Akhir · ${scoring.gradeLetter} (${scoring.answeredItems}/${scoring.totalItems})`}
             </p>
             <p className="font-mono text-lg font-bold leading-tight text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
-              {formatScore(scoring.finalScore)}{' '}
+              {formatScore(peopleSummary && peopleSummary.personCount > 1 ? peopleSummary.averageScore : scoring.finalScore)}{' '}
               <span className="text-xs font-normal text-[#4C717B] dark:text-[#9FC2CC]">
                 / {formatScore(rubric.scaleMax)}
               </span>

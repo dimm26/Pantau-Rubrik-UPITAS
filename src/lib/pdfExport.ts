@@ -587,6 +587,75 @@ export async function buildSubmissionPdfDoc(
 
   y += finalBoxH + 8;
 
+  // Per-person Evaluation Recap table (when added manually via + Tambah Orang)
+  if (submission.evaluatedPeople && submission.evaluatedPeople.length > 0) {
+    y = ensureSpace(28, y);
+    doc.setFont('times', 'bold');
+    doc.setFontSize(10);
+    doc.setTextColor(0, 0, 0);
+    doc.text(
+      `Rekap Penilaian per Orang (${submission.evaluatedPeople.length} Orang)`,
+      marginX,
+      y + 2,
+    );
+    y += 5;
+
+    const peopleBody = submission.evaluatedPeople.map((p, idx) => [
+      `${idx + 1}.`,
+      p.name,
+      p.roleLabel || '-',
+      `${formatScore(p.rawScore)} / ${formatScore(p.maxPossibleScore)}`,
+      formatScore(p.finalScore),
+      `${p.gradeLetter} (${p.gradeLabel})`,
+    ]);
+    if (submission.evaluatedPeople.length > 1) {
+      peopleBody.push([
+        '',
+        'Rata-Rata Keseluruhan',
+        '',
+        '',
+        formatScore(submission.finalScore),
+        `${submission.gradeLetter} (${submission.gradeLabel})`,
+      ]);
+    }
+
+    autoTable(doc, {
+      startY: y,
+      margin: { left: marginX, right: marginX, top: kopBottomStart, bottom: 14 },
+      tableWidth: contentWidth,
+      head: [['No', 'Nama', 'Peran', 'Skor Mentah', 'Nilai (N)', 'Predikat']],
+      body: peopleBody,
+      theme: 'grid',
+      styles: {
+        font: 'times',
+        fontSize: 9.2,
+        textColor: [0, 0, 0],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.25,
+        cellPadding: { top: 1.8, bottom: 1.8, left: 2.2, right: 2.2 },
+      },
+      headStyles: {
+        font: 'times',
+        fontSize: 9.5,
+        fontStyle: 'bold',
+        textColor: [0, 0, 0],
+        fillColor: [255, 255, 255],
+        lineColor: [0, 0, 0],
+        lineWidth: 0.25,
+        halign: 'center',
+      },
+      columnStyles: {
+        0: { cellWidth: 12, halign: 'center' },
+        1: { cellWidth: 75 },
+        2: { cellWidth: 46 },
+        3: { cellWidth: 38, halign: 'center' },
+        4: { cellWidth: 28, halign: 'center', fontStyle: 'bold' },
+        5: { cellWidth: 50, halign: 'center' },
+      },
+    });
+    y = (doc.lastAutoTable?.finalY ?? y + 20) + 7;
+  }
+
   // Foto Bersama Box (matching Page 3 framed rectangle)
   const imageAtts = submission.attachments.filter((a) => a.mimeType.startsWith('image/'));
   const otherAtts = submission.attachments.filter((a) => !a.mimeType.startsWith('image/'));

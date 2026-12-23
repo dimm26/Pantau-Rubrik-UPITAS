@@ -96,6 +96,14 @@ const attachmentSchema = z.object({
   caption: z.string().trim().max(240).default(''),
 });
 
+const evaluatedPersonSchema = z.object({
+  id: z.string().trim().min(1).max(80),
+  name: z.string().trim().min(1, 'Nama orang yang dinilai wajib diisi.').max(120),
+  roleLabel: z.string().trim().max(80).optional(),
+  scores: z.record(z.string(), z.number().finite()),
+  itemNotes: z.record(z.string(), z.string().max(600)).default({}),
+});
+
 const createSubmissionSchema = z.object({
   rubricId: z.number().int().positive(),
   assessorName: z.string().trim().min(2, 'Nama lengkap minimal 2 karakter.').max(160),
@@ -107,6 +115,7 @@ const createSubmissionSchema = z.object({
   committeeName: z.string().trim().max(200).default(''),
   scores: z.record(z.string(), z.number().finite()),
   itemNotes: z.record(z.string(), z.string().max(600)).default({}),
+  evaluatedPeople: z.array(evaluatedPersonSchema).max(50).optional(),
   generalNotes: z.string().max(4000).default(''),
   findings: z.string().max(4000).default(''),
   recommendations: z.string().max(4000).default(''),

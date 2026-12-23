@@ -1,7 +1,10 @@
 import {
   DEFAULT_GRADE_THRESHOLDS,
   type ComponentResult,
+  type EvaluatedPersonInput,
+  type EvaluatedPersonResult,
   type GradeThreshold,
+  type GradeTone,
   type Rubric,
   type RubricComponent,
   type RubricItem,
@@ -608,4 +611,102 @@ export function calculateSupervisorAverages(
   }
 
   return results.sort((a, b) => a.rubricCode.localeCompare(b.rubricCode) || a.committeeName.localeCompare(b.committeeName));
+}
+
+export interface EvaluatedPeopleSummary {
+  peopleResults: EvaluatedPersonResult[];
+  personCount: number;
+  averageRawScore: number;
+  maxPossibleScore: number;
+  averageScore: number;
+  gradeLetter: string;
+  gradeLabel: string;
+  gradeTone: GradeTone;
+  passed: boolean;
+  formulaSummary: string;
+  totalAnsweredItems: number;
+  totalExpectedItems: number;
+  incompletePeople: Array<{ id: string; name: string; missingCount: number; missingCodes: string[] }>;
+  formulaError?: string;
+}
+
+/**
+ * Scores each manually added person against the same rubric and automatically
+ * computes their individual scores plus the combined average score.
+ */
+export function calculateEvaluatedPeopleSummary(
+  rubric: Pick<
+    Rubric,
+    'formulaType' | 'customFormula' | 'scaleMax' | 'passingScore' | 'gradeThresholds' | 'components'
+  >,
+  people: EvaluatedPersonInput[],
+): EvaluatedPeopleSummary {
+  const peopleResults: EvaluatedPersonResult[] = people.map((person) => {
+    const res = calculateRubricScore(rubric, person.scores);
+    return {
+      id: person.id,
+      name: person.name.trim(),
+      roleLabel: (person.roleLabel || '').trim(),
+      scores: person.scores,
+      itemNotes: person.itemNotes,
+      componentResults: res.componentResults,
+      rawScore: res.rawScore,
+      maxPossibleScore: res.maxPossibleScore,
+      finalScore: res.finalScore,
+      gradeLetter: res.gradeLetter,
+      gradeLabel: res.gradeLabel,
+      gradeTone: res.gradeTone,
+      passed: res.passed,
+      answeredItems: res.answeredItems,
+      totalItems: res.totalItems,
+      requiredMissing: res.requiredMissing,
+      formulaSummary: res.formulaSummary,
+      formulaError: res.formulaError,
+    };
+  });
+
+  const personCount = peopleResults.length;
+  const maxPossibleScore = peopleResults[0]?.maxPossibleScore ?? 0;
+  const sumFinal = peopleResults.reduce((acc, p) => acc + p.finalScore, 0);
+  const sumRaw = peopleResults.reduce((acc, p) => acc + p.rawScore, 0);
+  const averageScore = personCount > 0 ? round2(sumFinal / personCount) : 0;
+  const averageRawScore = personCount > 0 ? round2(sumRaw / personCount) : 0;
+  const grade = resolveGrade(averageScore, rubric.gradeThresholds);
+  const passed = averageScore >= (rubric.passingScore ?? 70);
+  const terms = peopleResults.map((p) => formatScore(p.finalScore)).join(' + ');
+  const formulaSummary =
+    personCount > 1
+      ? `(${terms}) ÷ ${personCount} = ${formatScore(averageScore)}`
+      : personCount === 1
+        ? peopleResults[0].formulaSummary
+        : '';
+
+  const totalAnsweredItems = peopleResults.reduce((acc, p) => acc + p.answeredItems, 0);
+  const totalExpectedItems = peopleResults.reduce((acc, p) => acc + p.totalItems, 0);
+  const incompletePeople = peopleResults
+    .filter((p) => p.requiredMissing.length > 0)
+    .map((p) => ({
+      id: p.id,
+      name: p.name || 'Tanpa Nama',
+      missingCount: p.requiredMissing.length,
+      missingCodes: p.requiredMissing,
+    }));
+  const formulaError = peopleResults.find((p) => p.formulaError)?.formulaError;
+
+  return {
+    peopleResults,
+    personCount,
+    averageRawScore,
+    maxPossibleScore,
+    averageScore,
+    gradeLetter: grade.letter,
+    gradeLabel: grade.label,
+    gradeTone: grade.tone,
+    passed,
+    formulaSummary,
+    totalAnsweredItems,
+    totalExpectedItems,
+    incompletePeople,
+    formulaError,
+  };
 }

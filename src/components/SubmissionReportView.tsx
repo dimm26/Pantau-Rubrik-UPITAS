@@ -430,6 +430,65 @@ export function SubmissionReportView({
           );
         })()}
 
+        {/* Per-person Evaluation Recap (when added manually via + Tambah Orang) */}
+        {submission.evaluatedPeople && submission.evaluatedPeople.length > 0 && (
+          <section className="mt-5">
+            <h2
+              className="mb-2 text-sm font-bold"
+              style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
+            >
+              Rekap Penilaian per Orang ({submission.evaluatedPeople.length} Orang)
+            </h2>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[600px] border-collapse border border-black text-xs sm:text-[13px]">
+                <thead>
+                  <tr>
+                    <th className="w-10 border border-black px-2 py-2 text-center font-bold">No</th>
+                    <th className="border border-black px-3 py-2 text-left font-bold">Nama</th>
+                    <th className="border border-black px-3 py-2 text-left font-bold">Peran</th>
+                    <th className="border border-black px-3 py-2 text-center font-bold">Skor Mentah</th>
+                    <th className="border border-black px-3 py-2 text-center font-bold">Nilai (N)</th>
+                    <th className="border border-black px-3 py-2 text-center font-bold">Predikat</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {submission.evaluatedPeople.map((p, idx) => (
+                    <tr key={p.id}>
+                      <td className="border border-black px-2 py-2 text-center tabular-nums">
+                        {idx + 1}.
+                      </td>
+                      <td className="border border-black px-3 py-2 font-semibold">{p.name}</td>
+                      <td className="border border-black px-3 py-2">{p.roleLabel || '-'}</td>
+                      <td className="border border-black px-3 py-2 text-center tabular-nums">
+                        {formatScore(p.rawScore)} / {formatScore(p.maxPossibleScore)}
+                      </td>
+                      <td className="border border-black px-3 py-2 text-center font-bold tabular-nums">
+                        {formatScore(p.finalScore)}
+                      </td>
+                      <td className="border border-black px-3 py-2 text-center">
+                        {p.gradeLetter} ({p.gradeLabel})
+                      </td>
+                    </tr>
+                  ))}
+                  {submission.evaluatedPeople.length > 1 && (
+                    <tr>
+                      <td colSpan={4} className="border border-black px-3 py-2 text-right font-bold italic">
+                        Rata-Rata Keseluruhan
+                      </td>
+                      <td className="border border-black px-3 py-2 text-center font-bold tabular-nums">
+                        {formatScore(submission.finalScore)}
+                      </td>
+                      <td className="border border-black px-3 py-2 text-center font-bold">
+                        {submission.gradeLetter} ({submission.gradeLabel})
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
         {/* Foto Bersama Box */}
         <section className="mt-5 border border-black p-3">
           <h2

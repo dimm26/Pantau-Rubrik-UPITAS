@@ -162,6 +162,30 @@ export interface SupervisorRecap {
   entries: SupervisorRecapEntry[];
 }
 
+export interface EvaluatedPersonInput {
+  id: string;
+  name: string;
+  roleLabel?: string;
+  scores: Record<string, number>;
+  itemNotes: Record<string, string>;
+}
+
+export interface EvaluatedPersonResult extends EvaluatedPersonInput {
+  componentResults: ComponentResult[];
+  rawScore: number;
+  maxPossibleScore: number;
+  finalScore: number;
+  gradeLetter: string;
+  gradeLabel: string;
+  gradeTone: GradeTone;
+  passed: boolean;
+  answeredItems: number;
+  totalItems: number;
+  requiredMissing: string[];
+  formulaSummary: string;
+  formulaError?: string;
+}
+
 export interface SubmissionDetail {
   id: number;
   submissionCode: string;
@@ -184,6 +208,7 @@ export interface SubmissionDetail {
   recommendations: string;
   signatureDataUrl: string;
   attachments: SubmissionAttachment[];
+  evaluatedPeople?: EvaluatedPersonResult[];
   supervisorRecap?: SupervisorRecap | null;
   createdAt: string;
 }

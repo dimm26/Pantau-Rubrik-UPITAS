@@ -15,11 +15,14 @@ import {
 } from './seedData.js';
 import {
   buildSubmissionCode,
+  calculateEvaluatedPeopleSummary,
   calculateRubricScore,
   calculateSupervisorAverages,
 } from '../lib/scoring.js';
 import type {
   AuthUserProfile,
+  EvaluatedPersonInput,
+  EvaluatedPersonResult,
   FormulaType,
   GradeThreshold,
   ItemInputType,
@@ -31,6 +34,8 @@ import type {
   SubmissionSummary,
   SupervisorRecap,
 } from '../lib/types.js';
+
+type SnapshotWithPeople = Rubric & { _evaluatedPeople?: EvaluatedPersonResult[] };
 
 const ADMIN_EMAILS = new Set<string>([
   'dimaszakayev@gmail.com',
@@ -548,6 +553,7 @@ export interface CreateSubmissionInput {
   committeeName: string;
   scores: Record<string, number>;
   itemNotes: Record<string, string>;
+  evaluatedPeople?: EvaluatedPersonInput[];
   generalNotes: string;
   findings: string;
   recommendations: string;
@@ -564,15 +570,55 @@ export async function createSubmissionRecord(
     throw new Error('Rubrik yang dipilih tidak ditemukan.');
   }
 
-  // Recompute scoring authoritatively on the server
-  const scoring = calculateRubricScore(rubric, input.scores);
-  if (scoring.formulaError) {
-    throw new Error(`Rumus rubrik bermasalah: ${scoring.formulaError}`);
-  }
-  if (scoring.requiredMissing.length > 0) {
-    throw new Error(
-      `Masih ada ${scoring.requiredMissing.length} indikator wajib yang belum diisi (${scoring.requiredMissing.slice(0, 4).join(', ')}).`,
-    );
+  const hasPeople = Array.isArray(input.evaluatedPeople) && input.evaluatedPeople.length > 0;
+  let storedScores = input.scores;
+  let storedNotes = input.itemNotes;
+  let storedComponentResults;
+  let storedRawScore: number;
+  let storedFinalScore: number;
+  let storedGradeLabel: string;
+  let storedGradeLetter: string;
+  let storedPassed: boolean;
+  let snapshotToStore: SnapshotWithPeople = rubric;
+
+  if (hasPeople) {
+    const peopleSummary = calculateEvaluatedPeopleSummary(rubric, input.evaluatedPeople!);
+    if (peopleSummary.formulaError) {
+      throw new Error(`Rumus rubrik bermasalah: ${peopleSummary.formulaError}`);
+    }
+    if (peopleSummary.incompletePeople.length > 0) {
+      const first = peopleSummary.incompletePeople[0];
+      throw new Error(
+        `Nilai indikator wajib untuk "${first.name}" belum lengkap (${first.missingCount} belum diisi).`,
+      );
+    }
+    const primary = peopleSummary.peopleResults[0];
+    storedScores = primary.scores;
+    storedNotes = primary.itemNotes;
+    storedComponentResults = primary.componentResults;
+    storedRawScore = peopleSummary.averageRawScore;
+    storedFinalScore = peopleSummary.averageScore;
+    storedGradeLabel = peopleSummary.gradeLabel;
+    storedGradeLetter = peopleSummary.gradeLetter;
+    storedPassed = peopleSummary.passed;
+    snapshotToStore = { ...rubric, _evaluatedPeople: peopleSummary.peopleResults };
+  } else {
+    // Recompute scoring authoritatively on the server
+    const scoring = calculateRubricScore(rubric, input.scores);
+    if (scoring.formulaError) {
+      throw new Error(`Rumus rubrik bermasalah: ${scoring.formulaError}`);
+    }
+    if (scoring.requiredMissing.length > 0) {
+      throw new Error(
+        `Masih ada ${scoring.requiredMissing.length} indikator wajib yang belum diisi (${scoring.requiredMissing.slice(0, 4).join(', ')}).`,
+      );
+    }
+    storedComponentResults = scoring.componentResults;
+    storedRawScore = scoring.rawScore;
+    storedFinalScore = scoring.finalScore;
+    storedGradeLabel = scoring.gradeLabel;
+    storedGradeLetter = scoring.gradeLetter;
+    storedPassed = scoring.passed;
   }
 
   try {
@@ -598,20 +644,20 @@ export async function createSubmissionRecord(
         .values({
           submissionCode,
           rubricId: rubric.id,
-          rubricSnapshot: rubric,
+          rubricSnapshot: snapshotToStore,
           submittedByUserId: userId,
           assessorName: input.assessorName.trim(),
           assessorNim: input.assessorNim.trim(),
           assessmentDate: input.assessmentDate.trim(),
           committeeName: input.committeeName.trim(),
-          scores: input.scores,
-          itemNotes: input.itemNotes,
-          componentResults: scoring.componentResults,
-          rawScore: scoring.rawScore,
-          finalScore: scoring.finalScore,
-          gradeLabel: scoring.gradeLabel,
-          gradeLetter: scoring.gradeLetter,
-          passed: scoring.passed,
+          scores: storedScores,
+          itemNotes: storedNotes,
+          componentResults: storedComponentResults,
+          rawScore: storedRawScore,
+          finalScore: storedFinalScore,
+          gradeLabel: storedGradeLabel,
+          gradeLetter: storedGradeLetter,
+          passed: storedPassed,
           generalNotes: input.generalNotes.trim(),
           findings: input.findings.trim(),
           recommendations: input.recommendations.trim(),
@@ -747,11 +793,14 @@ export async function getSubmissionById(
     });
     const supervisorRecap = recaps[0] ?? null;
 
+    const rawSnapshot = row.rubricSnapshot as SnapshotWithPeople;
+    const { _evaluatedPeople, ...cleanSnapshot } = rawSnapshot;
+
     return {
       id: row.id,
       submissionCode: row.submissionCode,
       rubricId: row.rubricId,
-      rubricSnapshot: row.rubricSnapshot,
+      rubricSnapshot: cleanSnapshot,
       assessorName: row.assessorName,
       assessorNim: row.assessorNim,
       assessmentDate: row.assessmentDate,
@@ -777,6 +826,7 @@ export async function getSubmissionById(
         caption: a.caption,
         createdAt: a.createdAt.toISOString(),
       })),
+      evaluatedPeople: Array.isArray(_evaluatedPeople) ? _evaluatedPeople : undefined,
       supervisorRecap,
       createdAt: row.createdAt.toISOString(),
     };

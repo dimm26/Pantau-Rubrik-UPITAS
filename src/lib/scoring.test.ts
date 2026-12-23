@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  calculateEvaluatedPeopleSummary,
   calculateRubricScore,
   calculateSupervisorAverages,
   evaluateSafeExpression,
@@ -296,4 +297,64 @@ test('calculateSupervisorAverages computes multi-supervisor Nilai Akhir with str
   // Exact 80 must be B under strict PDF rules
   assert.equal(kons.gradeLetter, 'B');
   assert.equal(kons.formulaText, '80 ÷ 1 = 80');
+});
+
+test('calculateEvaluatedPeopleSummary scores each added person and computes average', () => {
+  const pdfThresholds = [
+    { letter: 'A', label: 'Sangat Baik', minScore: 80, exclusiveMin: true, tone: 'emerald' as const },
+    { letter: 'B', label: 'Baik', minScore: 70, exclusiveMin: true, tone: 'sky' as const },
+    { letter: 'C', label: 'Cukup', minScore: 60, exclusiveMin: true, tone: 'amber' as const },
+    { letter: 'D', label: 'Kurang', minScore: 50, exclusiveMin: true, tone: 'rose' as const },
+    { letter: 'E', label: 'Sangat Kurang', minScore: 0, tone: 'rose' as const },
+  ];
+
+  const rubric = {
+    formulaType: 'sum_max' as const,
+    customFormula: null,
+    scaleMax: 100,
+    passingScore: 70,
+    gradeThresholds: pdfThresholds,
+    components: [
+      {
+        code: 'K1',
+        title: 'Divisi Acara',
+        description: '',
+        weight: 100,
+        sortOrder: 0,
+        items: [
+          { id: 1, code: '1', indicator: 'A', guidance: '', inputType: 'scale_1_4' as const, minScore: 1, maxScore: 4, weight: 1, isRequired: true, sortOrder: 0 },
+          { id: 2, code: '2', indicator: 'B', guidance: '', inputType: 'scale_1_4' as const, minScore: 1, maxScore: 4, weight: 1, isRequired: true, sortOrder: 1 },
+          { id: 3, code: '3', indicator: 'C', guidance: '', inputType: 'scale_1_4' as const, minScore: 1, maxScore: 4, weight: 1, isRequired: true, sortOrder: 2 },
+          { id: 4, code: '4', indicator: 'D', guidance: '', inputType: 'scale_1_4' as const, minScore: 1, maxScore: 4, weight: 1, isRequired: true, sortOrder: 3 },
+          { id: 5, code: '5', indicator: 'E', guidance: '', inputType: 'scale_1_4' as const, minScore: 1, maxScore: 4, weight: 1, isRequired: true, sortOrder: 4 },
+        ],
+      },
+    ],
+  };
+
+  // Person 1: 16/20 = 80 (strict B)
+  // Person 2: 18/20 = 90 (strict A)
+  // Combined average = (80 + 90) / 2 = 85 (strict A)
+  const summary = calculateEvaluatedPeopleSummary(rubric, [
+    { id: 'p1', name: 'Budi', roleLabel: 'MC', scores: { '1': 4, '2': 3, '3': 3, '4': 3, '5': 3 }, itemNotes: {} },
+    { id: 'p2', name: 'Siti', roleLabel: 'Operator', scores: { '1': 4, '2': 4, '3': 4, '4': 3, '5': 3 }, itemNotes: {} },
+  ]);
+
+  assert.equal(summary.personCount, 2);
+  assert.equal(summary.peopleResults[0].finalScore, 80);
+  assert.equal(summary.peopleResults[0].gradeLetter, 'B');
+  assert.equal(summary.peopleResults[1].finalScore, 90);
+  assert.equal(summary.peopleResults[1].gradeLetter, 'A');
+  assert.equal(summary.averageScore, 85);
+  assert.equal(summary.gradeLetter, 'A');
+  assert.equal(summary.formulaSummary, '(80 + 90) ÷ 2 = 85');
+  assert.equal(summary.incompletePeople.length, 0);
+
+  // Incomplete person tracked accurately
+  const partial = calculateEvaluatedPeopleSummary(rubric, [
+    { id: 'p1', name: 'Raka', scores: { '1': 4 }, itemNotes: {} },
+  ]);
+  assert.equal(partial.incompletePeople.length, 1);
+  assert.equal(partial.incompletePeople[0].name, 'Raka');
+  assert.equal(partial.incompletePeople[0].missingCount, 4);
 });

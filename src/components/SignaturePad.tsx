@@ -5,6 +5,8 @@ interface SignaturePadProps {
   value: string;
   onChange: (dataUrl: string) => void;
   hasError?: boolean;
+  emptyHint?: string;
+  savedHint?: string;
 }
 
 interface StrokePoint {
@@ -12,12 +14,20 @@ interface StrokePoint {
   y: number;
 }
 
-export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
+export function SignaturePad({
+  value,
+  onChange,
+  hasError,
+  emptyHint = 'Wajib diisi sebelum menyimpan laporan pengawasan.',
+  savedHint = 'Tanda tangan tersimpan dan akan disertakan pada dokumen PDF.',
+}: SignaturePadProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const strokesRef = useRef<StrokePoint[][]>([]);
   const currentStrokeRef = useRef<StrokePoint[] | null>(null);
   const isDrawingRef = useRef(false);
   const [hasStroke, setHasStroke] = useState(Boolean(value));
+  const [isRedrawing, setIsRedrawing] = useState(false);
+  const showSavedPreview = Boolean(value) && strokesRef.current.length === 0 && !isRedrawing;
 
   const renderStrokes = useCallback((ctx: CanvasRenderingContext2D, width: number, height: number) => {
     ctx.clearRect(0, 0, width, height);
@@ -114,16 +124,21 @@ export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
   }, [renderStrokes]);
 
   useEffect(() => {
-    setupCanvasSize();
+    if (!showSavedPreview) {
+      setupCanvasSize();
+    }
     window.addEventListener('resize', setupCanvasSize);
     return () => window.removeEventListener('resize', setupCanvasSize);
-  }, [setupCanvasSize]);
+  }, [setupCanvasSize, showSavedPreview]);
 
   useEffect(() => {
     if (!value && strokesRef.current.length > 0) {
       strokesRef.current = [];
       setHasStroke(false);
+      setIsRedrawing(false);
       setupCanvasSize();
+    } else if (value) {
+      setHasStroke(true);
     }
   }, [value, setupCanvasSize]);
 
@@ -179,8 +194,18 @@ export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
     strokesRef.current = [];
     currentStrokeRef.current = null;
     setHasStroke(false);
+    setIsRedrawing(false);
     onChange('');
-    setupCanvasSize();
+    setTimeout(() => setupCanvasSize(), 0);
+  };
+
+  const handleStartRedraw = () => {
+    strokesRef.current = [];
+    currentStrokeRef.current = null;
+    setIsRedrawing(true);
+    setHasStroke(false);
+    onChange('');
+    setTimeout(() => setupCanvasSize(), 0);
   };
 
   const handleUndo = () => {
@@ -204,45 +229,64 @@ export function SignaturePad({ value, onChange, hasError }: SignaturePadProps) {
             : 'border-[#CCE5EB] dark:border-[#274B58]'
         }`}
       >
-        <canvas
-          ref={canvasRef}
-          data-testid="signature-canvas"
-          aria-label="Area tanda tangan digital"
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
-          onPointerCancel={handlePointerUp}
-          className="h-44 w-full touch-none cursor-crosshair select-none block"
-        />
-        {!hasStroke && (
-          <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-            <span className="text-sm text-[#7FA2AD]">
-              Gambar tanda tangan Anda di sini menggunakan jari atau kursor
-            </span>
+        {showSavedPreview ? (
+          <div className="flex h-44 w-full items-center justify-center bg-white p-4">
+            <img
+              src={value}
+              alt="Pratinjau tanda tangan digital tersimpan"
+              className="max-h-36 max-w-full object-contain"
+            />
           </div>
+        ) : (
+          <>
+            <canvas
+              ref={canvasRef}
+              data-testid="signature-canvas"
+              aria-label="Area tanda tangan digital"
+              onPointerDown={handlePointerDown}
+              onPointerMove={handlePointerMove}
+              onPointerUp={handlePointerUp}
+              onPointerCancel={handlePointerUp}
+              className="h-44 w-full touch-none cursor-crosshair select-none block"
+            />
+            {!hasStroke && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                <span className="text-sm text-[#7FA2AD]">
+                  Gambar tanda tangan Anda di sini menggunakan jari atau kursor
+                </span>
+              </div>
+            )}
+          </>
         )}
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
-        <span>
-          {hasStroke
-            ? 'Tanda tangan tersimpan dan akan disertakan pada dokumen PDF.'
-            : 'Wajib diisi sebelum menyimpan laporan pengawasan.'}
-        </span>
+        <span>{hasStroke || Boolean(value) ? savedHint : emptyHint}</span>
         <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={handleUndo}
-            disabled={!hasStroke}
-            className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-[#15424E] transition-colors hover:bg-[#EFF9FB] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#0F2026]"
-          >
-            <Undo2 className="h-3.5 w-3.5" />
-            Urungkan
-          </button>
+          {showSavedPreview ? (
+            <button
+              type="button"
+              onClick={handleStartRedraw}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-[#15424E] transition-colors hover:bg-[#EFF9FB] whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#0F2026]"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              Gambar Ulang
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={handleUndo}
+              disabled={strokesRef.current.length === 0}
+              className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-[#15424E] transition-colors hover:bg-[#EFF9FB] disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#132830] dark:text-[#EAF6F8] dark:hover:bg-[#0F2026]"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+              Urungkan
+            </button>
+          )}
           <button
             type="button"
             onClick={handleClear}
-            disabled={!hasStroke}
+            disabled={!hasStroke && !Boolean(value)}
             className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-[#CCE5EB] bg-white px-3 py-1.5 text-xs font-medium text-rose-700 transition-colors hover:bg-rose-50 disabled:cursor-not-allowed disabled:opacity-45 whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#132830] dark:text-rose-300 dark:hover:bg-rose-950/40"
           >
             <Eraser className="h-3.5 w-3.5" />

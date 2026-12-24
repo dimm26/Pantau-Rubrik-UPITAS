@@ -606,25 +606,65 @@ export function SubmissionReportView({
         </section>
 
         {/* Signature Block */}
-        <footer className="mt-8 flex justify-end">
-          <div className="w-64 text-center text-sm leading-snug">
-            <p>Tasikmalaya, {formatDateId(submission.assessmentDate)}</p>
-            <p className="mt-1">Pengawas Penanggung Jawab</p>
-            <div className="my-2 flex h-20 items-center justify-center">
-              {submission.signatureDataUrl ? (
-                <img
-                  src={submission.signatureDataUrl}
-                  alt={`Tanda tangan ${submission.assessorName}`}
-                  className="max-h-20 max-w-full object-contain"
-                />
-              ) : (
-                <span className="italic">Ttd</span>
-              )}
+        {submission.evaluatedPeople && submission.evaluatedPeople.length > 1 ? (
+          <footer className="mt-8">
+            <p className="mb-4 text-right text-sm">
+              Tasikmalaya, {formatDateId(submission.assessmentDate)}
+            </p>
+            <div
+              className={`grid gap-6 ${
+                submission.evaluatedPeople.length === 2
+                  ? 'grid-cols-1 sm:grid-cols-2'
+                  : 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3'
+              }`}
+            >
+              {submission.evaluatedPeople.map((person, idx) => {
+                const sigImg =
+                  person.signatureDataUrl || (idx === 0 ? submission.signatureDataUrl : '');
+                return (
+                  <div key={person.id} className="text-center text-sm leading-snug">
+                    <p className="mt-1">Pengawas {idx + 1}</p>
+                    <div className="my-2 flex h-20 items-center justify-center">
+                      {sigImg ? (
+                        <img
+                          src={sigImg}
+                          alt={`Tanda tangan ${person.name}`}
+                          className="max-h-20 max-w-full object-contain"
+                        />
+                      ) : (
+                        <span className="text-xs italic text-neutral-500">Ttd</span>
+                      )}
+                    </div>
+                    <p className="font-normal">{person.name || `Pengawas ${idx + 1}`}</p>
+                    <p className="text-xs text-neutral-700">
+                      {person.roleLabel || (idx === 0 && submission.assessorNim ? `NIM. ${submission.assessorNim}` : '-')}
+                    </p>
+                  </div>
+                );
+              })}
             </div>
-            <p className="font-normal">{submission.assessorName || 'Nama Lengkap'}</p>
-            <p>{submission.assessorNim ? `NIM. ${submission.assessorNim}` : 'NIM'}</p>
-          </div>
-        </footer>
+          </footer>
+        ) : (
+          <footer className="mt-8 flex justify-end">
+            <div className="w-64 text-center text-sm leading-snug">
+              <p>Tasikmalaya, {formatDateId(submission.assessmentDate)}</p>
+              <p className="mt-1">Pengawas Penanggung Jawab</p>
+              <div className="my-2 flex h-20 items-center justify-center">
+                {submission.signatureDataUrl ? (
+                  <img
+                    src={submission.signatureDataUrl}
+                    alt={`Tanda tangan ${submission.assessorName}`}
+                    className="max-h-20 max-w-full object-contain"
+                  />
+                ) : (
+                  <span className="italic">Ttd</span>
+                )}
+              </div>
+              <p className="font-normal">{submission.assessorName || 'Nama Lengkap'}</p>
+              <p>{submission.assessorNim ? `NIM. ${submission.assessorNim}` : 'NIM'}</p>
+            </div>
+          </footer>
+        )}
 
         <p className="mt-6 text-[11px] text-neutral-500">
           Kode Arsip: {submission.submissionCode}

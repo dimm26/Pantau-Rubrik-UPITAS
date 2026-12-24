@@ -89,6 +89,7 @@ export function RubricFiller({
   const [findings, setFindings] = useState('');
   const [recommendations, setRecommendations] = useState('');
   const [signatureDataUrl, setSignatureDataUrl] = useState('');
+  const [activeSigId, setActiveSigId] = useState<string | null>(null);
   const [attachments, setAttachments] = useState<SubmissionAttachment[]>([]);
 
   const [uploading, setUploading] = useState(false);
@@ -107,6 +108,13 @@ export function RubricFiller({
     return people.find((p) => p.entryMode !== 'direct') ?? null;
   }, [isMultiPersonMode, people, activePersonId]);
   const activePersonIndex = activePerson ? people.findIndex((p) => p.id === activePerson.id) : -1;
+  const activeSigPerson = useMemo(() => {
+    if (!isMultiPersonMode) return null;
+    return people.find((p) => p.id === activeSigId) ?? people[0];
+  }, [isMultiPersonMode, people, activeSigId]);
+  const activeSigIndex = activeSigPerson
+    ? people.findIndex((p) => p.id === activeSigPerson.id)
+    : -1;
   const scores = activePerson ? activePerson.scores : singleScores;
   const itemNotes = activePerson ? activePerson.itemNotes : singleItemNotes;
 
@@ -170,6 +178,7 @@ export function RubricFiller({
       roleLabel: assessorNim.trim(),
       entryMode: 'rubric',
       directScore: null,
+      signatureDataUrl,
       scores: { ...singleScores },
       itemNotes: { ...singleItemNotes },
     };
@@ -180,6 +189,10 @@ export function RubricFiller({
       }
       return [...prev, newEntry];
     });
+
+    if (shouldSeedPrimary) {
+      setActiveSigId(primaryId);
+    }
 
     if (newEntryMode === 'direct') {
       // Keep focus on Pengawas 1 (or current rubric evaluator) while adding direct scores from Pengawas 2/3
@@ -210,6 +223,16 @@ export function RubricFiller({
     );
   };
 
+  const handleUpdatePersonSignature = (id: string, dataUrl: string) => {
+    setPeople((prev) => {
+      const idx = prev.findIndex((p) => p.id === id);
+      if (idx === 0) {
+        setSignatureDataUrl(dataUrl);
+      }
+      return prev.map((p) => (p.id === id ? { ...p, signatureDataUrl: dataUrl } : p));
+    });
+  };
+
   const handleRemovePerson = (id: string) => {
     setPeople((prev) => {
       const next = prev.filter((p) => p.id !== id);
@@ -217,14 +240,24 @@ export function RubricFiller({
       if (next.length === 1 && next[0].entryMode !== 'direct') {
         setSingleScores(next[0].scores);
         setSingleItemNotes(next[0].itemNotes);
+        setSignatureDataUrl(next[0].signatureDataUrl || '');
         setActivePersonId(null);
+        setActiveSigId(null);
         return [];
       }
       if (next.length === 0) {
         setActivePersonId(null);
-      } else if (activePersonId === id) {
-        const nextRubric = next.find((p) => p.entryMode !== 'direct');
-        setActivePersonId(nextRubric ? nextRubric.id : null);
+        setActiveSigId(null);
+      } else {
+        if (activePersonId === id) {
+          const nextRubric = next.find((p) => p.entryMode !== 'direct');
+          setActivePersonId(nextRubric ? nextRubric.id : null);
+        }
+        if (activeSigId === id) {
+          setActiveSigId(next[0].id);
+        }
+        // Keep top-level signatureDataUrl synced with whichever supervisor is now first
+        setSignatureDataUrl(next[0].signatureDataUrl || '');
       }
       return next;
     });
@@ -271,6 +304,7 @@ export function RubricFiller({
     setSingleItemNotes({});
     setPeople([]);
     setActivePersonId(null);
+    setActiveSigId(null);
     setShowAddPerson(false);
     setNewPersonName('');
     setNewPersonRole('');
@@ -339,7 +373,13 @@ export function RubricFiller({
         );
       }
     }
-    if (!signatureDataUrl) {
+    if (isMultiPersonMode && people.length > 0) {
+      const primarySig = people[0].signatureDataUrl || signatureDataUrl;
+      if (!primarySig) {
+        setActiveSigId(people[0].id);
+        errs.push(`Tanda tangan digital untuk Pengawas 1 (${people[0].name}) wajib dibubuhkan sebelum menyimpan.`);
+      }
+    } else if (!signatureDataUrl) {
       errs.push('Tanda tangan digital wajib digambar sebelum menyimpan.');
     }
     return errs;
@@ -383,7 +423,7 @@ export function RubricFiller({
           generalNotes,
           findings,
           recommendations,
-          signatureDataUrl,
+          signatureDataUrl: isMultiPersonMode ? (people[0]?.signatureDataUrl || signatureDataUrl) : signatureDataUrl,
           attachments,
         }),
       });
@@ -797,6 +837,7 @@ export function RubricFiller({
                               <p className="truncate text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
                                 {person.roleLabel ? `${person.roleLabel} · ` : ''}
                                 Nilai langsung
+                                {person.signatureDataUrl ? ' · TTD ✓' : ''}
                               </p>
                             </div>
                             <div className="flex shrink-0 flex-col items-end gap-0.5">
@@ -838,6 +879,7 @@ export function RubricFiller({
                               <span className="block truncate text-[11px] text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
                                 {person.roleLabel ? `${person.roleLabel} · ` : ''}
                                 {person.answeredItems}/{person.totalItems} indikator
+                                {person.signatureDataUrl ? ' · TTD ✓' : ''}
                               </span>
                             </span>
                             <span className="shrink-0 text-right">
@@ -1270,19 +1312,102 @@ export function RubricFiller({
           <section className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]">
             <div className="h-1 w-full bg-[#D87EA7]" aria-hidden="true" />
             <div className="p-5 sm:p-6">
-              <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
-                5. Tanda Tangan Digital <span className="text-[#C46390]">*</span>
-              </h2>
-              <p className="mt-0.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
-                Bubuhkan tanda tangan Anda sebagai validasi hasil penilaian pada laporan dan dokumen PDF resmi.
-              </p>
-              <div className="mt-4">
-                <SignaturePad
-                  value={signatureDataUrl}
-                  onChange={setSignatureDataUrl}
-                  hasError={submitAttempted && !signatureDataUrl}
-                />
+              <div className="flex flex-col gap-2 sm:flex-row sm:flex-nowrap sm:items-start sm:justify-between sm:gap-4">
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-serif-display text-xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                    {isMultiPersonMode
+                      ? '5. Tanda Tangan Digital Pengawas'
+                      : '5. Tanda Tangan Digital'}{' '}
+                    <span className="text-[#C46390]">*</span>
+                  </h2>
+                  <p className="mt-0.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                    {isMultiPersonMode
+                      ? 'Pilih masing-masing pengawas untuk membubuhkan tanda tangan digital sebagai validasi pada laporan dan PDF resmi.'
+                      : 'Bubuhkan tanda tangan Anda sebagai validasi hasil penilaian pada laporan dan dokumen PDF resmi.'}
+                  </p>
+                </div>
+                {isMultiPersonMode && (
+                  <span className="shrink-0 self-start whitespace-nowrap rounded-lg border border-[#CCE5EB] bg-white px-2.5 py-1 font-mono text-xs font-semibold text-[#287D8D] tabular-nums dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#7CD0DE]">
+                    {people.filter((p) => Boolean(p.signatureDataUrl)).length} / {people.length} TTD
+                  </span>
+                )}
               </div>
+
+              {isMultiPersonMode && activeSigPerson ? (
+                <div className="mt-4 space-y-3">
+                  <div
+                    role="tablist"
+                    aria-label="Pilih pengawas untuk tanda tangan digital"
+                    className="flex flex-wrap gap-2"
+                  >
+                    {people.map((person, idx) => {
+                      const isActive = activeSigPerson.id === person.id;
+                      const isSigned = Boolean(person.signatureDataUrl);
+                      const isPrimary = idx === 0;
+                      return (
+                        <button
+                          key={person.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          data-testid={`sig-tab-${idx + 1}`}
+                          onClick={() => setActiveSigId(person.id)}
+                          className={`inline-flex min-h-[38px] items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
+                            isActive
+                              ? 'border-[#D87EA7] bg-white text-[#15424E] ring-2 ring-[#D87EA7]/25 dark:border-[#D87EA7] dark:bg-[#0F2026] dark:text-[#EAF6F8]'
+                              : 'border-[#CCE5EB] bg-white/75 text-[#4C717B] hover:border-[#63BAC9] dark:border-[#274B58] dark:bg-[#0F2026]/60 dark:text-[#9FC2CC]'
+                          }`}
+                        >
+                          <span
+                            className={`flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-bold text-white ${
+                              idx % 2 === 1 ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+                            }`}
+                          >
+                            P{idx + 1}
+                          </span>
+                          <span className="max-w-[140px] truncate">{person.name}</span>
+                          {isSigned ? (
+                            <CheckCircle2
+                              className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                              aria-label="Sudah tanda tangan"
+                            />
+                          ) : isPrimary ? (
+                            <span className="text-[10px] font-bold text-[#C46390]">Wajib</span>
+                          ) : (
+                            <span className="text-[10px] font-normal text-[#7FA2AD]">Opsional</span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p className="text-xs font-semibold text-[#15424E] dark:text-[#EAF6F8]">
+                    Tanda tangan Pengawas {activeSigIndex + 1}: {activeSigPerson.name}
+                    {activeSigPerson.roleLabel ? ` (${activeSigPerson.roleLabel})` : ''}
+                  </p>
+
+                  <SignaturePad
+                    key={activeSigPerson.id}
+                    value={activeSigPerson.signatureDataUrl || ''}
+                    onChange={(dataUrl) => handleUpdatePersonSignature(activeSigPerson.id, dataUrl)}
+                    hasError={submitAttempted && activeSigIndex === 0 && !activeSigPerson.signatureDataUrl}
+                    emptyHint={
+                      activeSigIndex === 0
+                        ? `Wajib diisi oleh Pengawas 1 (${activeSigPerson.name}) sebelum menyimpan laporan.`
+                        : `Opsional — bubuhkan tanda tangan ${activeSigPerson.name} jika tersedia.`
+                    }
+                    savedHint={`Tanda tangan ${activeSigPerson.name} tersimpan dan akan tampil pada laporan & PDF.`}
+                  />
+                </div>
+              ) : (
+                <div className="mt-4">
+                  <SignaturePad
+                    value={signatureDataUrl}
+                    onChange={setSignatureDataUrl}
+                    hasError={submitAttempted && !signatureDataUrl}
+                  />
+                </div>
+              )}
             </div>
           </section>
         </div>

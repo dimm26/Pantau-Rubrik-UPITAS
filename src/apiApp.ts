@@ -102,6 +102,14 @@ const evaluatedPersonSchema = z.object({
   roleLabel: z.string().trim().max(80).optional(),
   entryMode: z.enum(['rubric', 'direct']).optional(),
   directScore: z.number().finite().min(0).max(1000).nullable().optional(),
+  signatureDataUrl: z
+    .string()
+    .max(1_500_000)
+    .refine(
+      (s) => s === '' || s.startsWith('data:image/png;base64,'),
+      'Tanda tangan pengawas harus berupa gambar PNG.',
+    )
+    .optional(),
   scores: z.record(z.string(), z.number().finite()).default({}),
   itemNotes: z.record(z.string(), z.string().max(600)).default({}),
 });

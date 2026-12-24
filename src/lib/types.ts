@@ -168,6 +168,7 @@ export interface EvaluatedPersonInput {
   roleLabel?: string;
   entryMode?: 'rubric' | 'direct';
   directScore?: number | null;
+  signatureDataUrl?: string;
   scores: Record<string, number>;
   itemNotes: Record<string, string>;
 }

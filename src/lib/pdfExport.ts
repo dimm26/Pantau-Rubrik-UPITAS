@@ -816,46 +816,108 @@ export async function buildSubmissionPdfDoc(
 
   y += noteBoxH + 9;
 
-  // Signature Block (right-aligned, matching Page 3 of sample PDF)
-  y = ensureSpace(46, y);
-  const sigCenterX = pageWidth - marginX - 38;
+  // Signature Block (single right-aligned or multi-supervisor grid of up to 3 per row)
+  if (submission.evaluatedPeople && submission.evaluatedPeople.length > 1) {
+    const signers = submission.evaluatedPeople;
+    const perRow = Math.min(3, signers.length);
+    const colW = contentWidth / perRow;
+    const rowH = 42;
 
-  doc.setTextColor(0, 0, 0);
-  doc.setFont('times', 'normal');
-  doc.setFontSize(10.5);
-  doc.text(`Tasikmalaya, ${formatDateId(submission.assessmentDate)}`, sigCenterX, y, {
-    align: 'center',
-  });
-  doc.text('Pengawas Penanggung Jawab', sigCenterX, y + 6.5, { align: 'center' });
+    y = ensureSpace(12 + rowH, y);
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('times', 'normal');
+    doc.setFontSize(10.5);
+    doc.text(
+      `Tasikmalaya, ${formatDateId(submission.assessmentDate)}`,
+      pageWidth - marginX,
+      y,
+      { align: 'right' },
+    );
+    y += 7;
 
-  if (submission.signatureDataUrl) {
-    try {
-      doc.addImage(
-        submission.signatureDataUrl,
-        'PNG',
-        sigCenterX - 24,
-        y + 9.5,
-        48,
-        18,
-        undefined,
-        'FAST',
-      );
-    } catch {
-      doc.text('Ttd', sigCenterX, y + 20, { align: 'center' });
+    for (let i = 0; i < signers.length; i += perRow) {
+      const slice = signers.slice(i, i + perRow);
+      if (i > 0) {
+        y = ensureSpace(rowH + 4, y);
+      }
+      const rowOffsetX =
+        slice.length < perRow ? (contentWidth - slice.length * colW) / 2 : 0;
+
+      slice.forEach((person, colIdx) => {
+        const globalIdx = i + colIdx;
+        const centerX = marginX + rowOffsetX + colIdx * colW + colW / 2;
+        const sigImg =
+          person.signatureDataUrl || (globalIdx === 0 ? submission.signatureDataUrl : '');
+
+        doc.setFont('times', 'normal');
+        doc.setFontSize(10);
+        doc.text(`Pengawas ${globalIdx + 1}`, centerX, y + 4, { align: 'center' });
+
+        if (sigImg) {
+          try {
+            doc.addImage(sigImg, 'PNG', centerX - 22, y + 7, 44, 17, undefined, 'FAST');
+          } catch {
+            doc.text('Ttd', centerX, y + 17, { align: 'center' });
+          }
+        } else {
+          doc.setFontSize(9);
+          doc.text('Ttd', centerX, y + 17, { align: 'center' });
+        }
+
+        doc.setFontSize(10);
+        doc.text(person.name || `Pengawas ${globalIdx + 1}`, centerX, y + 29, {
+          align: 'center',
+        });
+        doc.setFontSize(9);
+        const subText =
+          person.roleLabel ||
+          (globalIdx === 0 && submission.assessorNim ? `NIM. ${submission.assessorNim}` : '-');
+        doc.text(subText, centerX, y + 34, { align: 'center' });
+      });
+
+      y += rowH;
     }
   } else {
-    doc.text('Ttd', sigCenterX, y + 20, { align: 'center' });
-  }
+    y = ensureSpace(46, y);
+    const sigCenterX = pageWidth - marginX - 38;
 
-  doc.setFont('times', 'normal');
-  doc.setFontSize(10.5);
-  doc.text(submission.assessorName || 'Nama Lengkap', sigCenterX, y + 32, { align: 'center' });
-  doc.text(
-    submission.assessorNim ? `NIM. ${submission.assessorNim}` : 'NIM',
-    sigCenterX,
-    y + 37,
-    { align: 'center' },
-  );
+    doc.setTextColor(0, 0, 0);
+    doc.setFont('times', 'normal');
+    doc.setFontSize(10.5);
+    doc.text(`Tasikmalaya, ${formatDateId(submission.assessmentDate)}`, sigCenterX, y, {
+      align: 'center',
+    });
+    doc.text('Pengawas Penanggung Jawab', sigCenterX, y + 6.5, { align: 'center' });
+
+    if (submission.signatureDataUrl) {
+      try {
+        doc.addImage(
+          submission.signatureDataUrl,
+          'PNG',
+          sigCenterX - 24,
+          y + 9.5,
+          48,
+          18,
+          undefined,
+          'FAST',
+        );
+      } catch {
+        doc.text('Ttd', sigCenterX, y + 20, { align: 'center' });
+      }
+    } else {
+      doc.text('Ttd', sigCenterX, y + 20, { align: 'center' });
+    }
+
+    doc.setFont('times', 'normal');
+    doc.setFontSize(10.5);
+    doc.text(submission.assessorName || 'Nama Lengkap', sigCenterX, y + 32, { align: 'center' });
+    doc.text(
+      submission.assessorNim ? `NIM. ${submission.assessorNim}` : 'NIM',
+      sigCenterX,
+      y + 37,
+      { align: 'center' },
+    );
+  }
 
   // Stamp official HMPGSD kop surat header + subtle page footer across ALL pages
   const totalPages = doc.getNumberOfPages();

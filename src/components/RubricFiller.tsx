@@ -81,6 +81,8 @@ export function RubricFiller({
   const [showAddPerson, setShowAddPerson] = useState(false);
   const [newPersonName, setNewPersonName] = useState('');
   const [newPersonRole, setNewPersonRole] = useState('');
+  const [newEntryMode, setNewEntryMode] = useState<'rubric' | 'direct'>('rubric');
+  const [newDirectScore, setNewDirectScore] = useState('');
   const [addPersonError, setAddPersonError] = useState('');
   const [openNoteKeys, setOpenNoteKeys] = useState<Record<string, boolean>>({});
   const [generalNotes, setGeneralNotes] = useState('');
@@ -98,10 +100,13 @@ export function RubricFiller({
   const newPersonInputRef = useRef<HTMLInputElement | null>(null);
 
   const isMultiPersonMode = people.length > 0;
-  const activePerson = useMemo(
-    () => (isMultiPersonMode ? (people.find((p) => p.id === activePersonId) ?? people[0]) : null),
-    [isMultiPersonMode, people, activePersonId],
-  );
+  const activePerson = useMemo(() => {
+    if (!isMultiPersonMode) return null;
+    const picked = people.find((p) => p.id === activePersonId);
+    if (picked && picked.entryMode !== 'direct') return picked;
+    return people.find((p) => p.entryMode !== 'direct') ?? null;
+  }, [isMultiPersonMode, people, activePersonId]);
+  const activePersonIndex = activePerson ? people.findIndex((p) => p.id === activePerson.id) : -1;
   const scores = activePerson ? activePerson.scores : singleScores;
   const itemNotes = activePerson ? activePerson.itemNotes : singleItemNotes;
 
@@ -118,59 +123,108 @@ export function RubricFiller({
   const handleOpenAddPerson = () => {
     setShowAddPerson(true);
     setAddPersonError('');
+    setNewEntryMode('rubric');
+    setNewDirectScore('');
     setTimeout(() => newPersonInputRef.current?.focus(), 40);
   };
 
   const handleAddPerson = () => {
     const cleanName = newPersonName.trim();
     if (cleanName.length < 1) {
-      setAddPersonError('Masukkan nama orang terlebih dahulu.');
+      setAddPersonError('Masukkan nama pengawas / penilai terlebih dahulu.');
       newPersonInputRef.current?.focus();
       return;
     }
-    const newId = `person-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    let parsedDirect: number | null = null;
+    if (newEntryMode === 'direct') {
+      const normalized = newDirectScore.trim().replace(',', '.');
+      if (normalized === '') {
+        setAddPersonError(`Masukkan nilai akhir (0–${formatScore(rubric.scaleMax)}) terlebih dahulu.`);
+        return;
+      }
+      const num = Number(normalized);
+      if (!Number.isFinite(num) || num < 0 || num > rubric.scaleMax) {
+        setAddPersonError(`Nilai harus berupa angka antara 0 sampai ${formatScore(rubric.scaleMax)}.`);
+        return;
+      }
+      parsedDirect = num;
+    }
+
+    const newId = `pengawas-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const newEntry: EvaluatedPersonInput = {
       id: newId,
       name: cleanName,
       roleLabel: newPersonRole.trim(),
+      entryMode: newEntryMode,
+      directScore: newEntryMode === 'direct' ? parsedDirect : null,
       scores: {},
       itemNotes: {},
     };
 
+    const primaryId = `pengawas-1-${Date.now()}`;
+    const shouldSeedPrimary = people.length === 0;
+    const primaryEntry: EvaluatedPersonInput = {
+      id: primaryId,
+      name: assessorName.trim() || 'Pengawas 1',
+      roleLabel: assessorNim.trim(),
+      entryMode: 'rubric',
+      directScore: null,
+      scores: { ...singleScores },
+      itemNotes: { ...singleItemNotes },
+    };
+
     setPeople((prev) => {
       if (prev.length === 0) {
-        const hasDraftScores = Object.keys(singleScores).length > 0;
-        if (hasDraftScores) {
-          return [
-            {
-              id: `person-draft-${Date.now()}`,
-              name: 'Orang 1',
-              roleLabel: '',
-              scores: { ...singleScores },
-              itemNotes: { ...singleItemNotes },
-            },
-            newEntry,
-          ];
-        }
-        return [newEntry];
+        return [primaryEntry, newEntry];
       }
       return [...prev, newEntry];
     });
-    setActivePersonId(newId);
+
+    if (newEntryMode === 'direct') {
+      // Keep focus on Pengawas 1 (or current rubric evaluator) while adding direct scores from Pengawas 2/3
+      setActivePersonId((prevId) => (shouldSeedPrimary ? primaryId : prevId));
+    } else {
+      setActivePersonId(newId);
+    }
+
     setNewPersonName('');
     setNewPersonRole('');
+    setNewDirectScore('');
     setAddPersonError('');
     setShowAddPerson(false);
     setOpenNoteKeys({});
   };
 
+  const handleUpdateDirectScore = (id: string, rawText: string) => {
+    const normalized = rawText.trim().replace(',', '.');
+    let nextVal: number | null = null;
+    if (normalized !== '') {
+      const parsed = Number(normalized);
+      if (Number.isFinite(parsed)) {
+        nextVal = Math.min(Math.max(parsed, 0), rubric.scaleMax);
+      }
+    }
+    setPeople((prev) =>
+      prev.map((p) => (p.id === id ? { ...p, directScore: nextVal } : p)),
+    );
+  };
+
   const handleRemovePerson = (id: string) => {
     setPeople((prev) => {
       const next = prev.filter((p) => p.id !== id);
+      // If down to 1 rubric-mode evaluator, smoothly restore back to single mode
+      if (next.length === 1 && next[0].entryMode !== 'direct') {
+        setSingleScores(next[0].scores);
+        setSingleItemNotes(next[0].itemNotes);
+        setActivePersonId(null);
+        return [];
+      }
       if (next.length === 0) {
         setActivePersonId(null);
       } else if (activePersonId === id) {
-        setActivePersonId(next[0].id);
+        const nextRubric = next.find((p) => p.entryMode !== 'direct');
+        setActivePersonId(nextRubric ? nextRubric.id : null);
       }
       return next;
     });
@@ -220,6 +274,8 @@ export function RubricFiller({
     setShowAddPerson(false);
     setNewPersonName('');
     setNewPersonRole('');
+    setNewEntryMode('rubric');
+    setNewDirectScore('');
     setOpenNoteKeys({});
     setFormErrors([]);
     setSubmitAttempted(false);
@@ -263,10 +319,17 @@ export function RubricFiller({
       }
       if (peopleSummary.incompletePeople.length > 0) {
         const first = peopleSummary.incompletePeople[0];
-        setActivePersonId(first.id);
-        errs.push(
-          `Penilaian untuk "${first.name}" belum lengkap (${first.missingCount} indikator wajib belum diisi: ${first.missingCodes.slice(0, 4).join(', ')}${first.missingCodes.length > 4 ? ', ...' : ''}).`,
-        );
+        const firstRes = peopleSummary.peopleResults.find((p) => p.id === first.id);
+        if (firstRes?.entryMode === 'direct') {
+          errs.push(
+            `Nilai akhir untuk pengawas "${first.name}" belum diisi (masukkan angka 0–${formatScore(rubric.scaleMax)}).`,
+          );
+        } else {
+          setActivePersonId(first.id);
+          errs.push(
+            `Penilaian indikator untuk pengawas "${first.name}" belum lengkap (${first.missingCount} indikator wajib belum diisi: ${first.missingCodes.slice(0, 4).join(', ')}${first.missingCodes.length > 4 ? ', ...' : ''}).`,
+          );
+        }
       }
     } else {
       if (scoring.formulaError) errs.push(`Rumus rubrik tidak valid: ${scoring.formulaError}`);
@@ -514,7 +577,7 @@ export function RubricFiller({
             </div>
           </section>
 
-          {/* Daftar Orang yang Dinilai (manual + button) */}
+          {/* Daftar Pengawas / Penilai (manual + button) */}
           <section className="overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]">
             <div className="h-1 w-full bg-[#D87EA7]" aria-hidden="true" />
             <div className="p-5 sm:p-6">
@@ -525,12 +588,12 @@ export function RubricFiller({
                   </div>
                   <div className="min-w-0">
                     <h2 className="font-serif-display text-lg font-bold text-[#15424E] dark:text-[#EAF6F8]">
-                      Daftar Orang yang Dinilai
+                      Pengawas / Penilai & Nilai Akhir
                     </h2>
                     <p className="text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                       {isMultiPersonMode
-                        ? `${people.length} orang ditambahkan · Pilih nama untuk memberi nilai, hasil & rata-rata terhitung otomatis.`
-                        : 'Opsional: klik tombol + untuk menambahkan orang secara manual dan menilai tiap orang satu per satu.'}
+                        ? `${people.length} pengawas tercatat · Nilai Akhir otomatis = Σ Nilai setiap pengawas ÷ Σ Pengawas.`
+                        : 'Opsional: tambahkan pengawas ke-2, ke-3, dst. untuk ikut menilai indikator atau langsung memasukkan nilainya.'}
                     </p>
                   </div>
                 </div>
@@ -540,23 +603,63 @@ export function RubricFiller({
                   type="button"
                   onClick={handleOpenAddPerson}
                   data-testid="add-person-button"
-                  aria-label="Tambah orang untuk dinilai"
+                  aria-label="Tambah pengawas atau nilai penilai lain"
                   className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-xl bg-[#D87EA7] px-4 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] whitespace-nowrap"
                 >
                   <Plus className="h-4 w-4 stroke-[2.5]" />
-                  <span>Tambah Orang</span>
+                  <span>Tambah Pengawas</span>
                 </motion.button>
               </div>
 
               {showAddPerson && (
                 <div className="mt-4 rounded-xl border border-[#CCE5EB] bg-white p-3.5 dark:border-[#274B58] dark:bg-[#0F2026]">
+                  {/* Mode toggle: isi indikator vs input nilai langsung */}
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewEntryMode('rubric');
+                        setAddPersonError('');
+                      }}
+                      data-testid="mode-rubric-button"
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        newEntryMode === 'rubric'
+                          ? 'bg-[#63BAC9] text-white shadow-xs'
+                          : 'border border-[#CCE5EB] bg-[#EFF9FB] text-[#3C6470] hover:bg-[#DFF2F6] dark:border-[#274B58] dark:bg-[#18333D] dark:text-[#A8CCD6]'
+                      }`}
+                    >
+                      Isi Indikator Rubrik
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setNewEntryMode('direct');
+                        setAddPersonError('');
+                      }}
+                      data-testid="mode-direct-button"
+                      className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+                        newEntryMode === 'direct'
+                          ? 'bg-[#D87EA7] text-white shadow-xs'
+                          : 'border border-[#CCE5EB] bg-[#EFF9FB] text-[#3C6470] hover:bg-[#DFF2F6] dark:border-[#274B58] dark:bg-[#18333D] dark:text-[#A8CCD6]'
+                      }`}
+                    >
+                      Input Nilai Langsung
+                    </button>
+                  </div>
+
+                  <p className="mb-3 text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
+                    {newEntryMode === 'rubric'
+                      ? 'Pengawas baru dapat ikut mengisi skor setiap indikator pada rubrik ini secara terpisah.'
+                      : `Langsung masukkan Nilai (N) antara 0–${formatScore(rubric.scaleMax)} dari pengawas ke-2/ke-3 agar Nilai Akhir langsung terhitung.`}
+                  </p>
+
                   <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                     <div className="flex-1">
                       <label
                         htmlFor="new-person-name"
                         className="mb-1 block text-xs font-semibold text-[#15424E] dark:text-[#EAF6F8]"
                       >
-                        Nama Orang <span className="text-[#C46390]">*</span>
+                        Nama Pengawas / Penilai <span className="text-[#C46390]">*</span>
                       </label>
                       <input
                         ref={newPersonInputRef}
@@ -573,16 +676,16 @@ export function RubricFiller({
                             handleAddPerson();
                           }
                         }}
-                        placeholder="Contoh: Budi Santoso"
+                        placeholder="Contoh: Raka Pratama"
                         className={`${INPUT_BASE} border-[#CCE5EB] py-2 dark:border-[#274B58]`}
                       />
                     </div>
-                    <div className="sm:w-44">
+                    <div className="sm:w-40">
                       <label
                         htmlFor="new-person-role"
                         className="mb-1 block text-xs font-semibold text-[#15424E] dark:text-[#EAF6F8]"
                       >
-                        Peran (Opsional)
+                        NIM / Peran (Opsional)
                       </label>
                       <input
                         id="new-person-role"
@@ -595,10 +698,40 @@ export function RubricFiller({
                             handleAddPerson();
                           }
                         }}
-                        placeholder="Mis. MC / Anggota"
+                        placeholder="Mis. 2305118"
                         className={`${INPUT_BASE} border-[#CCE5EB] py-2 dark:border-[#274B58]`}
                       />
                     </div>
+                    {newEntryMode === 'direct' && (
+                      <div className="sm:w-32">
+                        <label
+                          htmlFor="new-person-direct-score"
+                          className="mb-1 block text-xs font-semibold text-[#15424E] dark:text-[#EAF6F8]"
+                        >
+                          Nilai (0–{formatScore(rubric.scaleMax)}) <span className="text-[#C46390]">*</span>
+                        </label>
+                        <input
+                          id="new-person-direct-score"
+                          type="number"
+                          min={0}
+                          max={rubric.scaleMax}
+                          step="any"
+                          value={newDirectScore}
+                          onChange={(e) => {
+                            setNewDirectScore(e.target.value);
+                            if (addPersonError) setAddPersonError('');
+                          }}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddPerson();
+                            }
+                          }}
+                          placeholder="Mis. 85"
+                          className={`${INPUT_BASE} border-[#CCE5EB] py-2 font-mono tabular-nums dark:border-[#274B58]`}
+                        />
+                      </div>
+                    )}
                     <div className="flex items-center gap-2">
                       <button
                         type="button"
@@ -614,9 +747,10 @@ export function RubricFiller({
                           setShowAddPerson(false);
                           setNewPersonName('');
                           setNewPersonRole('');
+                          setNewDirectScore('');
                           setAddPersonError('');
                         }}
-                        aria-label="Batal tambah orang"
+                        aria-label="Batal tambah pengawas"
                         className="inline-flex h-[38px] w-[38px] items-center justify-center rounded-xl border border-[#CCE5EB] text-[#4C717B] transition-colors hover:bg-[#EFF9FB] dark:border-[#274B58] dark:text-[#9FC2CC]"
                       >
                         <X className="h-4 w-4" />
@@ -634,8 +768,9 @@ export function RubricFiller({
               {peopleSummary && peopleSummary.peopleResults.length > 0 && (
                 <div className="mt-4 grid gap-2.5 sm:grid-cols-2">
                   {peopleSummary.peopleResults.map((person, idx) => {
-                    const isSelected = activePerson?.id === person.id;
-                    const initial = (person.name.trim()[0] || '?').toUpperCase();
+                    const isDirect = person.entryMode === 'direct';
+                    const isSelected = !isDirect && activePerson?.id === person.id;
+                    const badgeLabel = `P${idx + 1}`;
                     const isRose = idx % 2 === 1;
                     return (
                       <div
@@ -646,39 +781,75 @@ export function RubricFiller({
                             : 'border-[#CCE5EB] bg-white/80 hover:border-[#63BAC9] dark:border-[#274B58] dark:bg-[#0F2026]/80'
                         }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActivePersonId(person.id);
-                            setOpenNoteKeys({});
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                        >
-                          <span
-                            className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg font-bold text-white ${
-                              isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
-                            }`}
+                        {isDirect ? (
+                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white ${
+                                isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+                              }`}
+                            >
+                              {badgeLabel}
+                            </span>
+                            <div className="min-w-0 flex-1">
+                              <p className="truncate text-sm font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                                {person.name}
+                              </p>
+                              <p className="truncate text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
+                                {person.roleLabel ? `${person.roleLabel} · ` : ''}
+                                Nilai langsung
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 flex-col items-end gap-0.5">
+                              <input
+                                type="number"
+                                min={0}
+                                max={rubric.scaleMax}
+                                step="any"
+                                aria-label={`Nilai langsung untuk ${person.name}`}
+                                value={person.directScore ?? ''}
+                                onChange={(e) => handleUpdateDirectScore(person.id, e.target.value)}
+                                className="w-16 rounded-lg border border-[#CCE5EB] bg-[#F7FCFD] px-2 py-1 text-right font-mono text-sm font-bold text-[#15424E] tabular-nums focus:border-[#D87EA7] focus:outline-none dark:border-[#274B58] dark:bg-[#18333D] dark:text-[#EAF6F8]"
+                              />
+                              <span className="text-[10px] font-semibold text-[#C46390] dark:text-[#E69EC0]">
+                                {person.answeredItems > 0 ? `Predikat ${person.gradeLetter}` : 'Belum diisi'}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActivePersonId(person.id);
+                              setOpenNoteKeys({});
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                           >
-                            {initial}
-                          </span>
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate text-sm font-bold text-[#15424E] dark:text-[#EAF6F8]">
-                              {person.name}
+                            <span
+                              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-xs font-bold text-white ${
+                                isRose ? 'bg-[#D87EA7]' : 'bg-[#63BAC9]'
+                              }`}
+                            >
+                              {badgeLabel}
                             </span>
-                            <span className="block truncate text-[11px] text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
-                              {person.roleLabel ? `${person.roleLabel} · ` : ''}
-                              {person.answeredItems}/{person.totalItems} terisi
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                                {person.name}
+                              </span>
+                              <span className="block truncate text-[11px] text-[#4C717B] tabular-nums dark:text-[#9FC2CC]">
+                                {person.roleLabel ? `${person.roleLabel} · ` : ''}
+                                {person.answeredItems}/{person.totalItems} indikator
+                              </span>
                             </span>
-                          </span>
-                          <span className="shrink-0 text-right">
-                            <span className="block font-mono text-base font-bold leading-none text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
-                              {person.answeredItems > 0 ? formatScore(person.finalScore) : '—'}
+                            <span className="shrink-0 text-right">
+                              <span className="block font-mono text-base font-bold leading-none text-[#15424E] tabular-nums dark:text-[#EAF6F8]">
+                                {person.answeredItems > 0 ? formatScore(person.finalScore) : '—'}
+                              </span>
+                              <span className="mt-0.5 block text-[11px] font-semibold text-[#C46390] dark:text-[#E69EC0]">
+                                {person.answeredItems > 0 ? `Predikat ${person.gradeLetter}` : 'Belum dinilai'}
+                              </span>
                             </span>
-                            <span className="mt-0.5 block text-[11px] font-semibold text-[#C46390] dark:text-[#E69EC0]">
-                              {person.answeredItems > 0 ? `Predikat ${person.gradeLetter}` : 'Belum dinilai'}
-                            </span>
-                          </span>
-                        </button>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() => handleRemovePerson(person.id)}
@@ -704,7 +875,7 @@ export function RubricFiller({
                 </h2>
                 {activePerson && (
                   <span className="rounded-full bg-[#D87EA7]/15 px-3 py-0.5 text-xs font-semibold text-[#B84F80] dark:bg-[#D87EA7]/20 dark:text-[#EC9BC1]">
-                    Menilai: {activePerson.name}
+                    Pengawas {activePersonIndex + 1}: {activePerson.name}
                     {activePerson.roleLabel ? ` (${activePerson.roleLabel})` : ''}
                   </span>
                 )}
@@ -1127,7 +1298,7 @@ export function RubricFiller({
               {peopleSummary && peopleSummary.personCount > 1 ? (
                 <>
                   <p className="text-xs font-semibold text-[#4C717B] dark:text-[#9FC2CC]">
-                    Rata-Rata Nilai ({peopleSummary.personCount} Orang)
+                    Nilai Akhir ({peopleSummary.scoredCount}/{peopleSummary.personCount} Pengawas)
                   </p>
                   <div className="mt-2 flex items-baseline gap-2">
                     <span
@@ -1154,13 +1325,35 @@ export function RubricFiller({
                       : `Di bawah batas minimal (${formatScore(rubric.passingScore)})`}
                   </p>
 
-                  {/* Per-person Live Recap */}
+                  {/* Per-supervisor Live Recap */}
                   <div className="mt-4 space-y-1.5 border-t border-[#CCE5EB] pt-3 dark:border-[#274B58]">
                     <p className="text-xs font-semibold text-[#3C6470] dark:text-[#A8CCD6]">
-                      Nilai per Orang
+                      Rincian Nilai Pengawas
                     </p>
-                    {peopleSummary.peopleResults.map((p) => {
-                      const isSel = activePerson?.id === p.id;
+                    {peopleSummary.peopleResults.map((p, idx) => {
+                      const isDirect = p.entryMode === 'direct';
+                      const isSel = !isDirect && activePerson?.id === p.id;
+                      const label = (
+                        <>
+                          <span className="truncate">
+                            P{idx + 1} · {p.name}
+                            {isDirect ? ' (Langsung)' : ''}
+                          </span>
+                          <span className="shrink-0 font-mono font-bold tabular-nums">
+                            {p.answeredItems > 0 ? `${formatScore(p.finalScore)} (${p.gradeLetter})` : '—'}
+                          </span>
+                        </>
+                      );
+                      if (isDirect) {
+                        return (
+                          <div
+                            key={p.id}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs text-[#4C717B] dark:text-[#9FC2CC]"
+                          >
+                            {label}
+                          </div>
+                        );
+                      }
                       return (
                         <button
                           key={p.id}
@@ -1175,17 +1368,19 @@ export function RubricFiller({
                               : 'text-[#4C717B] hover:bg-white/60 dark:text-[#9FC2CC] dark:hover:bg-[#0F2026]/50'
                           }`}
                         >
-                          <span className="truncate">{p.name}</span>
-                          <span className="shrink-0 font-mono font-bold tabular-nums">
-                            {p.answeredItems > 0 ? `${formatScore(p.finalScore)} (${p.gradeLetter})` : '—'}
-                          </span>
+                          {label}
                         </button>
                       );
                     })}
                   </div>
 
-                  <p className="mt-4 rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-[#4C717B] tabular-nums dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
-                    {peopleSummary.formulaSummary}
+                  {peopleSummary.formulaSummary && (
+                    <p className="mt-4 rounded-xl border border-[#CCE5EB] bg-white px-3 py-2 font-mono text-[11px] leading-relaxed text-[#4C717B] tabular-nums dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
+                      {peopleSummary.formulaSummary}
+                    </p>
+                  )}
+                  <p className="mt-2 text-center text-[10px] text-[#5C808B] dark:text-[#8FB4BF]">
+                    Nilai Akhir = Σ Nilai setiap pengawas ÷ Σ Pengawas
                   </p>
                 </>
               ) : (
@@ -1350,7 +1545,7 @@ export function RubricFiller({
           <div className="min-w-0">
             <p className="text-[11px] text-[#4C717B] dark:text-[#9FC2CC]">
               {peopleSummary && peopleSummary.personCount > 1
-                ? `Rata-rata ${peopleSummary.personCount} orang · ${peopleSummary.gradeLetter}`
+                ? `Nilai Akhir · ${peopleSummary.scoredCount}/${peopleSummary.personCount} pengawas · ${peopleSummary.gradeLetter}`
                 : `Nilai Akhir · ${scoring.gradeLetter} (${scoring.answeredItems}/${scoring.totalItems})`}
             </p>
             <p className="font-mono text-lg font-bold leading-tight text-[#15424E] tabular-nums dark:text-[#EAF6F8]">

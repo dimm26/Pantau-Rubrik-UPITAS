@@ -166,11 +166,14 @@ export interface EvaluatedPersonInput {
   id: string;
   name: string;
   roleLabel?: string;
+  entryMode?: 'rubric' | 'direct';
+  directScore?: number | null;
   scores: Record<string, number>;
   itemNotes: Record<string, string>;
 }
 
 export interface EvaluatedPersonResult extends EvaluatedPersonInput {
+  entryMode: 'rubric' | 'direct';
   componentResults: ComponentResult[];
   rawScore: number;
   maxPossibleScore: number;

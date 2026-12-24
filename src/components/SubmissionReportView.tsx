@@ -374,10 +374,26 @@ export function SubmissionReportView({
 
         {/* Final Score + Grade Criteria Legend Box */}
         {(() => {
+          const inlinePeople =
+            submission.evaluatedPeople && submission.evaluatedPeople.length > 1
+              ? submission.evaluatedPeople
+              : null;
           const recap = submission.supervisorRecap;
-          const avgScore = recap ? recap.averageScore : submission.finalScore;
-          const avgLetter = recap ? recap.gradeLetter : submission.gradeLetter;
-          const avgPassed = recap ? recap.passed : submission.passed;
+          const avgScore = inlinePeople ? submission.finalScore : recap ? recap.averageScore : submission.finalScore;
+          const avgLetter = inlinePeople ? submission.gradeLetter : recap ? recap.gradeLetter : submission.gradeLetter;
+          const avgPassed = inlinePeople ? submission.passed : recap ? recap.passed : submission.passed;
+          const sumDisplay = inlinePeople
+            ? inlinePeople.reduce((s, p) => s + p.finalScore, 0)
+            : recap
+              ? recap.sumScores
+              : submission.finalScore;
+          const countDisplay = inlinePeople ? inlinePeople.length : recap ? recap.supervisorCount : 1;
+          const hasMultiSummary = Boolean(inlinePeople) || Boolean(recap && recap.supervisorCount > 1);
+          const detailNames = inlinePeople
+            ? inlinePeople.map((p) => `${p.name} (${formatScore(p.finalScore)})`).join(', ')
+            : recap
+              ? recap.entries.map((e) => `${e.assessorName} (${formatScore(e.finalScore)})`).join(', ')
+              : '';
           return (
             <div className="mt-5 grid grid-cols-1 border border-black md:grid-cols-12">
               <div className="flex flex-col justify-center border-b border-black p-3 md:col-span-4 md:border-b-0 md:border-r">
@@ -392,13 +408,13 @@ export function SubmissionReportView({
                   </span>
                 </div>
                 <p className="mt-2 text-right text-sm font-bold tabular-nums">
-                  {recap
-                    ? `= ${formatScore(recap.sumScores)} / ${recap.supervisorCount} = ${formatScore(avgScore)} (${avgLetter})`
+                  {hasMultiSummary
+                    ? `= ${formatScore(sumDisplay)} / ${countDisplay} = ${formatScore(avgScore)} (${avgLetter})`
                     : `= ${formatScore(avgScore)} (${avgLetter})`}
                 </p>
-                {recap && recap.supervisorCount > 1 && (
+                {hasMultiSummary && detailNames && (
                   <p className="mt-1 text-right text-[11px] text-neutral-700 tabular-nums">
-                    Rincian: {recap.entries.map((e) => `${e.assessorName} (${formatScore(e.finalScore)})`).join(', ')}
+                    Rincian: {detailNames}
                   </p>
                 )}
               </div>
@@ -414,8 +430,8 @@ export function SubmissionReportView({
                     Status: {avgPassed ? 'Memenuhi Standar' : 'Perlu Tindak Lanjut'}
                   </p>
                   <p>
-                    {recap
-                      ? `Rekap: ${recap.supervisorCount} pengawas · Batas lulus: ${formatScore(rubric.passingScore)}`
+                    {hasMultiSummary
+                      ? `Rekap: ${countDisplay} pengawas · Batas lulus: ${formatScore(rubric.passingScore)}`
                       : `Batas lulus: ${formatScore(rubric.passingScore)}`}
                   </p>
                   {submission.committeeName && <p>Kegiatan: {submission.committeeName}</p>}
@@ -430,23 +446,23 @@ export function SubmissionReportView({
           );
         })()}
 
-        {/* Per-person Evaluation Recap (when added manually via + Tambah Orang) */}
+        {/* Multi-Supervisor Evaluation Recap (when added manually via + Tambah Pengawas) */}
         {submission.evaluatedPeople && submission.evaluatedPeople.length > 0 && (
           <section className="mt-5">
             <h2
               className="mb-2 text-sm font-bold"
               style={{ fontFamily: '"Times New Roman", Times, Georgia, serif' }}
             >
-              Rekap Penilaian per Orang ({submission.evaluatedPeople.length} Orang)
+              Rekap Nilai Pengawas ({submission.evaluatedPeople.length} Pengawas)
             </h2>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[600px] border-collapse border border-black text-xs sm:text-[13px]">
                 <thead>
                   <tr>
                     <th className="w-10 border border-black px-2 py-2 text-center font-bold">No</th>
-                    <th className="border border-black px-3 py-2 text-left font-bold">Nama</th>
-                    <th className="border border-black px-3 py-2 text-left font-bold">Peran</th>
-                    <th className="border border-black px-3 py-2 text-center font-bold">Skor Mentah</th>
+                    <th className="border border-black px-3 py-2 text-left font-bold">Nama Pengawas</th>
+                    <th className="border border-black px-3 py-2 text-left font-bold">NIM / Peran</th>
+                    <th className="border border-black px-3 py-2 text-center font-bold">Metode</th>
                     <th className="border border-black px-3 py-2 text-center font-bold">Nilai (N)</th>
                     <th className="border border-black px-3 py-2 text-center font-bold">Predikat</th>
                   </tr>
@@ -460,7 +476,9 @@ export function SubmissionReportView({
                       <td className="border border-black px-3 py-2 font-semibold">{p.name}</td>
                       <td className="border border-black px-3 py-2">{p.roleLabel || '-'}</td>
                       <td className="border border-black px-3 py-2 text-center tabular-nums">
-                        {formatScore(p.rawScore)} / {formatScore(p.maxPossibleScore)}
+                        {p.entryMode === 'direct'
+                          ? 'Nilai Langsung'
+                          : `Indikator (${formatScore(p.rawScore)}/${formatScore(p.maxPossibleScore)})`}
                       </td>
                       <td className="border border-black px-3 py-2 text-center font-bold tabular-nums">
                         {formatScore(p.finalScore)}
@@ -473,7 +491,7 @@ export function SubmissionReportView({
                   {submission.evaluatedPeople.length > 1 && (
                     <tr>
                       <td colSpan={4} className="border border-black px-3 py-2 text-right font-bold italic">
-                        Rata-Rata Keseluruhan
+                        Nilai Akhir (Σ Nilai ÷ Σ Pengawas)
                       </td>
                       <td className="border border-black px-3 py-2 text-center font-bold tabular-nums">
                         {formatScore(submission.finalScore)}

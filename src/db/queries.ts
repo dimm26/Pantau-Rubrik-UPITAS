@@ -588,11 +588,19 @@ export async function createSubmissionRecord(
     }
     if (peopleSummary.incompletePeople.length > 0) {
       const first = peopleSummary.incompletePeople[0];
+      const firstResult = peopleSummary.peopleResults.find((p) => p.id === first.id);
+      if (firstResult?.entryMode === 'direct') {
+        throw new Error(
+          `Nilai akhir untuk pengawas "${first.name}" belum diisi dengan benar (0–${rubric.scaleMax}).`,
+        );
+      }
       throw new Error(
-        `Nilai indikator wajib untuk "${first.name}" belum lengkap (${first.missingCount} belum diisi).`,
+        `Penilaian indikator untuk pengawas "${first.name}" belum lengkap (${first.missingCount} belum diisi).`,
       );
     }
-    const primary = peopleSummary.peopleResults[0];
+    const primary =
+      peopleSummary.peopleResults.find((p) => p.entryMode !== 'direct') ??
+      peopleSummary.peopleResults[0];
     storedScores = primary.scores;
     storedNotes = primary.itemNotes;
     storedComponentResults = primary.componentResults;

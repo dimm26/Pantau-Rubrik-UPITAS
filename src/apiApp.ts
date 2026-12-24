@@ -98,9 +98,11 @@ const attachmentSchema = z.object({
 
 const evaluatedPersonSchema = z.object({
   id: z.string().trim().min(1).max(80),
-  name: z.string().trim().min(1, 'Nama orang yang dinilai wajib diisi.').max(120),
+  name: z.string().trim().min(1, 'Nama pengawas / penilai wajib diisi.').max(120),
   roleLabel: z.string().trim().max(80).optional(),
-  scores: z.record(z.string(), z.number().finite()),
+  entryMode: z.enum(['rubric', 'direct']).optional(),
+  directScore: z.number().finite().min(0).max(1000).nullable().optional(),
+  scores: z.record(z.string(), z.number().finite()).default({}),
   itemNotes: z.record(z.string(), z.string().max(600)).default({}),
 });
 

@@ -526,10 +526,21 @@ export async function buildSubmissionPdfDoc(
   }
 
   // Left: Nilai Akhir fraction label + computed value (matches PDF: Σ Nilai pengawas / Σ Pengawas)
+  const inlinePeople =
+    submission.evaluatedPeople && submission.evaluatedPeople.length > 1
+      ? submission.evaluatedPeople
+      : null;
   const recap = submission.supervisorRecap;
-  const finalAvgScore = recap ? recap.averageScore : submission.finalScore;
-  const finalAvgLetter = recap ? recap.gradeLetter : submission.gradeLetter;
-  const finalAvgPassed = recap ? recap.passed : submission.passed;
+  const finalAvgScore = inlinePeople ? submission.finalScore : recap ? recap.averageScore : submission.finalScore;
+  const finalAvgLetter = inlinePeople ? submission.gradeLetter : recap ? recap.gradeLetter : submission.gradeLetter;
+  const finalAvgPassed = inlinePeople ? submission.passed : recap ? recap.passed : submission.passed;
+  const finalSumScores = inlinePeople
+    ? inlinePeople.reduce((s, p) => s + p.finalScore, 0)
+    : recap
+      ? recap.sumScores
+      : submission.finalScore;
+  const finalSupCount = inlinePeople ? inlinePeople.length : recap ? recap.supervisorCount : 1;
+  const hasMultiSummary = Boolean(inlinePeople) || Boolean(recap && recap.supervisorCount > 1);
 
   doc.setFont('times', 'italic');
   doc.setFontSize(9.5);
@@ -546,8 +557,8 @@ export async function buildSubmissionPdfDoc(
 
   doc.setFont('times', 'bold');
   doc.setFontSize(9.8);
-  const summaryRightText = recap
-    ? `= ${formatScore(recap.sumScores)} / ${recap.supervisorCount} = ${formatScore(finalAvgScore)} (${finalAvgLetter})`
+  const summaryRightText = hasMultiSummary
+    ? `= ${formatScore(finalSumScores)} / ${finalSupCount} = ${formatScore(finalAvgScore)} (${finalAvgLetter})`
     : `= ${formatScore(finalAvgScore)} (${finalAvgLetter})`;
   doc.text(summaryRightText, marginX + leftZoneW - 3, y + finalBoxH - 3.2, {
     align: 'right',
@@ -568,8 +579,8 @@ export async function buildSubmissionPdfDoc(
   doc.setFont('times', 'normal');
   doc.setFontSize(8.8);
   doc.text(
-    recap
-      ? `Rekap: ${recap.supervisorCount} pengawas · Batas lulus: ${formatScore(rubric.passingScore)}`
+    hasMultiSummary
+      ? `Rekap: ${finalSupCount} pengawas · Batas lulus: ${formatScore(rubric.passingScore)}`
       : `Batas lulus: ${formatScore(rubric.passingScore)}`,
     descZoneX + 4,
     y + 13.2,
@@ -587,14 +598,14 @@ export async function buildSubmissionPdfDoc(
 
   y += finalBoxH + 8;
 
-  // Per-person Evaluation Recap table (when added manually via + Tambah Orang)
+  // Multi-supervisor Evaluation Recap table (when added manually via + Tambah Pengawas)
   if (submission.evaluatedPeople && submission.evaluatedPeople.length > 0) {
     y = ensureSpace(28, y);
     doc.setFont('times', 'bold');
     doc.setFontSize(10);
     doc.setTextColor(0, 0, 0);
     doc.text(
-      `Rekap Penilaian per Orang (${submission.evaluatedPeople.length} Orang)`,
+      `Rekap Nilai Pengawas (${submission.evaluatedPeople.length} Pengawas)`,
       marginX,
       y + 2,
     );
@@ -604,14 +615,16 @@ export async function buildSubmissionPdfDoc(
       `${idx + 1}.`,
       p.name,
       p.roleLabel || '-',
-      `${formatScore(p.rawScore)} / ${formatScore(p.maxPossibleScore)}`,
+      p.entryMode === 'direct'
+        ? 'Nilai Langsung'
+        : `Indikator (${formatScore(p.rawScore)}/${formatScore(p.maxPossibleScore)})`,
       formatScore(p.finalScore),
       `${p.gradeLetter} (${p.gradeLabel})`,
     ]);
     if (submission.evaluatedPeople.length > 1) {
       peopleBody.push([
         '',
-        'Rata-Rata Keseluruhan',
+        'Nilai Akhir (Σ Nilai ÷ Σ Pengawas)',
         '',
         '',
         formatScore(submission.finalScore),
@@ -623,7 +636,7 @@ export async function buildSubmissionPdfDoc(
       startY: y,
       margin: { left: marginX, right: marginX, top: kopBottomStart, bottom: 14 },
       tableWidth: contentWidth,
-      head: [['No', 'Nama', 'Peran', 'Skor Mentah', 'Nilai (N)', 'Predikat']],
+      head: [['No', 'Nama Pengawas', 'NIM / Peran', 'Metode', 'Nilai (N)', 'Predikat']],
       body: peopleBody,
       theme: 'grid',
       styles: {

@@ -616,6 +616,8 @@ export function calculateSupervisorAverages(
 export interface EvaluatedPeopleSummary {
   peopleResults: EvaluatedPersonResult[];
   personCount: number;
+  scoredCount: number;
+  sumScores: number;
   averageRawScore: number;
   maxPossibleScore: number;
   averageScore: number;
@@ -631,8 +633,8 @@ export interface EvaluatedPeopleSummary {
 }
 
 /**
- * Scores each manually added person against the same rubric and automatically
- * computes their individual scores plus the combined average score.
+ * Scores each manually added supervisor/evaluator (either by filling rubric indicators
+ * or entering a direct final score) and computes Nilai Akhir = Σ Nilai ÷ Σ Pengawas.
  */
 export function calculateEvaluatedPeopleSummary(
   rubric: Pick<
@@ -641,12 +643,57 @@ export function calculateEvaluatedPeopleSummary(
   >,
   people: EvaluatedPersonInput[],
 ): EvaluatedPeopleSummary {
+  const scaleMax = rubric.scaleMax > 0 ? rubric.scaleMax : 100;
+  const passingScore = rubric.passingScore ?? 70;
+  const defaultMaxRaw = rubric.components.reduce(
+    (sum, comp) => sum + comp.items.reduce((s, item) => s + (item.maxScore || 0), 0),
+    0,
+  );
+
   const peopleResults: EvaluatedPersonResult[] = people.map((person) => {
+    const mode: 'rubric' | 'direct' = person.entryMode === 'direct' ? 'direct' : 'rubric';
+
+    if (mode === 'direct') {
+      const hasValidNumber =
+        typeof person.directScore === 'number' &&
+        Number.isFinite(person.directScore) &&
+        person.directScore >= 0 &&
+        person.directScore <= scaleMax;
+
+      const finalScore = hasValidNumber ? round2(person.directScore as number) : 0;
+      const grade = resolveGrade(finalScore, rubric.gradeThresholds);
+      return {
+        id: person.id,
+        name: person.name.trim(),
+        roleLabel: (person.roleLabel || '').trim(),
+        entryMode: 'direct',
+        directScore: hasValidNumber ? finalScore : null,
+        scores: person.scores || {},
+        itemNotes: person.itemNotes || {},
+        componentResults: [],
+        rawScore: 0,
+        maxPossibleScore: defaultMaxRaw || scaleMax,
+        finalScore,
+        gradeLetter: grade.letter,
+        gradeLabel: grade.label,
+        gradeTone: grade.tone,
+        passed: finalScore >= passingScore,
+        answeredItems: hasValidNumber ? 1 : 0,
+        totalItems: 1,
+        requiredMissing: hasValidNumber ? [] : ['NILAI'],
+        formulaSummary: hasValidNumber
+          ? `Nilai langsung: ${formatScore(finalScore)}`
+          : `Masukkan nilai antara 0–${formatScore(scaleMax)}`,
+      };
+    }
+
     const res = calculateRubricScore(rubric, person.scores);
     return {
       id: person.id,
       name: person.name.trim(),
       roleLabel: (person.roleLabel || '').trim(),
+      entryMode: 'rubric',
+      directScore: null,
       scores: person.scores,
       itemNotes: person.itemNotes,
       componentResults: res.componentResults,
@@ -666,19 +713,28 @@ export function calculateEvaluatedPeopleSummary(
   });
 
   const personCount = peopleResults.length;
-  const maxPossibleScore = peopleResults[0]?.maxPossibleScore ?? 0;
-  const sumFinal = peopleResults.reduce((acc, p) => acc + p.finalScore, 0);
-  const sumRaw = peopleResults.reduce((acc, p) => acc + p.rawScore, 0);
-  const averageScore = personCount > 0 ? round2(sumFinal / personCount) : 0;
-  const averageRawScore = personCount > 0 ? round2(sumRaw / personCount) : 0;
+  const scoredResults = peopleResults.filter((p) => p.answeredItems > 0);
+  const scoredCount = scoredResults.length;
+  const rubricScoredResults = scoredResults.filter((p) => p.entryMode === 'rubric');
+  const maxPossibleScore =
+    peopleResults.find((p) => p.entryMode === 'rubric')?.maxPossibleScore ?? defaultMaxRaw ?? 0;
+
+  const sumScores = round2(scoredResults.reduce((acc, p) => acc + p.finalScore, 0));
+  const sumRaw = rubricScoredResults.reduce((acc, p) => acc + p.rawScore, 0);
+  const averageScore = scoredCount > 0 ? round2(sumScores / scoredCount) : 0;
+  const averageRawScore =
+    rubricScoredResults.length > 0 ? round2(sumRaw / rubricScoredResults.length) : 0;
   const grade = resolveGrade(averageScore, rubric.gradeThresholds);
-  const passed = averageScore >= (rubric.passingScore ?? 70);
-  const terms = peopleResults.map((p) => formatScore(p.finalScore)).join(' + ');
+  const passed = averageScore >= passingScore;
+
+  const terms = scoredResults.map((p) => formatScore(p.finalScore)).join(' + ');
   const formulaSummary =
-    personCount > 1
-      ? `(${terms}) ÷ ${personCount} = ${formatScore(averageScore)}`
-      : personCount === 1
-        ? peopleResults[0].formulaSummary
+    scoredCount > 1
+      ? `(${terms}) ÷ ${scoredCount} = ${formatScore(averageScore)}`
+      : scoredCount === 1
+        ? scoredResults[0].entryMode === 'direct'
+          ? `${formatScore(averageScore)} ÷ 1 = ${formatScore(averageScore)}`
+          : scoredResults[0].formulaSummary
         : '';
 
   const totalAnsweredItems = peopleResults.reduce((acc, p) => acc + p.answeredItems, 0);
@@ -696,6 +752,8 @@ export function calculateEvaluatedPeopleSummary(
   return {
     peopleResults,
     personCount,
+    scoredCount,
+    sumScores,
     averageRawScore,
     maxPossibleScore,
     averageScore,

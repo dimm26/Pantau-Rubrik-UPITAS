@@ -350,11 +350,39 @@ test('calculateEvaluatedPeopleSummary scores each added person and computes aver
   assert.equal(summary.formulaSummary, '(80 + 90) ÷ 2 = 85');
   assert.equal(summary.incompletePeople.length, 0);
 
-  // Incomplete person tracked accurately
+  // Incomplete person tracked accurately and excluded from live average until scored
   const partial = calculateEvaluatedPeopleSummary(rubric, [
-    { id: 'p1', name: 'Raka', scores: { '1': 4 }, itemNotes: {} },
+    { id: 'p1', name: 'Nadia', scores: { '1': 4, '2': 3, '3': 3, '4': 3, '5': 3 }, itemNotes: {} },
+    { id: 'p2', name: 'Raka', scores: {}, itemNotes: {} },
   ]);
   assert.equal(partial.incompletePeople.length, 1);
   assert.equal(partial.incompletePeople[0].name, 'Raka');
-  assert.equal(partial.incompletePeople[0].missingCount, 4);
+  assert.equal(partial.incompletePeople[0].missingCount, 5);
+  assert.equal(partial.scoredCount, 1);
+  assert.equal(partial.averageScore, 80);
+
+  // Mix of rubric-indicator supervisor + direct score supervisor 2 + direct score supervisor 3
+  const mixed = calculateEvaluatedPeopleSummary(rubric, [
+    { id: 'p1', name: 'Nadia', entryMode: 'rubric', scores: { '1': 4, '2': 3, '3': 3, '4': 3, '5': 3 }, itemNotes: {} }, // 80 (B)
+    { id: 'p2', name: 'Raka', entryMode: 'direct', directScore: 90, scores: {}, itemNotes: {} }, // 90 (A)
+    { id: 'p3', name: 'Dina', entryMode: 'direct', directScore: 70, scores: {}, itemNotes: {} }, // 70 (C)
+  ]);
+  assert.equal(mixed.personCount, 3);
+  assert.equal(mixed.scoredCount, 3);
+  assert.equal(mixed.sumScores, 240);
+  assert.equal(mixed.averageScore, 80);
+  assert.equal(mixed.gradeLetter, 'B'); // exact 80 is B under strict PDF rules
+  assert.equal(mixed.formulaSummary, '(80 + 90 + 70) ÷ 3 = 80');
+  assert.equal(mixed.incompletePeople.length, 0);
+  assert.equal(mixed.peopleResults[1].entryMode, 'direct');
+  assert.equal(mixed.peopleResults[1].finalScore, 90);
+  assert.equal(mixed.peopleResults[1].gradeLetter, 'A');
+
+  // Direct score missing or out of range is flagged incomplete
+  const invalidDirect = calculateEvaluatedPeopleSummary(rubric, [
+    { id: 'p2', name: 'Raka', entryMode: 'direct', directScore: null, scores: {}, itemNotes: {} },
+    { id: 'p3', name: 'Dina', entryMode: 'direct', directScore: 120, scores: {}, itemNotes: {} },
+  ]);
+  assert.equal(invalidDirect.incompletePeople.length, 2);
+  assert.equal(invalidDirect.scoredCount, 0);
 });

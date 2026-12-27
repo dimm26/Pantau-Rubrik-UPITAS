@@ -10,6 +10,7 @@ import {
   Moon,
   Plus,
   Search,
+  ShieldCheck,
   Sun,
   X,
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import {
   logOut,
   signInWithGoogle,
 } from './lib/firebase.ts';
+import { adminFetch, clearAdminToken } from './lib/adminClient.ts';
 import {
   getPositionMonogram,
   groupRubricsByEvent,
@@ -28,6 +30,8 @@ import { RubricFiller } from './components/RubricFiller.tsx';
 import { ArchiveList } from './components/ArchiveList.tsx';
 import { RubricBuilder } from './components/RubricBuilder.tsx';
 import { SubmissionReportView } from './components/SubmissionReportView.tsx';
+import { CollabFillView } from './components/CollabFillView.tsx';
+import { AdminLoginView, type AdminUser } from './components/AdminLoginView.tsx';
 import { InteractiveCard } from './components/InteractiveCard.tsx';
 import {
   CountUpNumber,
@@ -40,7 +44,15 @@ import {
   type SubmissionDetail,
 } from './lib/types.ts';
 
-type ActiveView = 'beranda' | 'jabatan' | 'isi' | 'arsip' | 'kelola' | 'laporan';
+type ActiveView =
+  | 'beranda'
+  | 'jabatan'
+  | 'isi'
+  | 'arsip'
+  | 'kelola'
+  | 'laporan'
+  | 'kolaborasi'
+  | 'admin-login';
 
 interface PublicStats {
   totalRubrics: number;
@@ -67,6 +79,8 @@ export default function App() {
   });
 
   const [user, setUser] = useState<AuthUserProfile | null>(null);
+  const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
+  const [pendingAdminView, setPendingAdminView] = useState<'arsip' | 'kelola' | null>(null);
   const [authReady, setAuthReady] = useState(false);
   const [signingIn, setSigningIn] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -81,7 +95,21 @@ export default function App() {
   const [selectedRubric, setSelectedRubric] = useState<Rubric | null>(null);
   const [builderInitialEvent, setBuilderInitialEvent] = useState<string | null>(null);
   const [activeReport, setActiveReport] = useState<SubmissionDetail | null>(null);
+  const [collabToken, setCollabToken] = useState<string | null>(null);
   const [toast, setToast] = useState<{ message: string; tone: 'success' | 'error' } | null>(null);
+
+  useEffect(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const tokenParam = params.get('kolaborasi')?.trim();
+      if (tokenParam) {
+        setCollabToken(tokenParam);
+        setView('kolaborasi');
+      }
+    } catch {
+      // Ignore malformed URL
+    }
+  }, []);
 
   const toggleTheme = () => {
     setIsDark((prev) => {
@@ -200,9 +228,43 @@ export default function App() {
   const handleSignOut = async () => {
     await logOut();
     setUser(null);
+    if (!adminUser) {
+      setActiveReport(null);
+      if (view === 'laporan') setView('beranda');
+    }
+    showToast('Anda telah keluar dari akun Google.');
+  };
+
+  const handleAdminLogout = async () => {
+    clearAdminToken();
+    setAdminUser(null);
+    setPendingAdminView(null);
     setActiveReport(null);
-    if (view === 'laporan') setView('beranda');
-    showToast('Anda telah keluar dari akun.');
+    try {
+      await fetch('/api/admin/logout', { method: 'POST' });
+    } catch {
+      // Ignore network errors on stateless logout
+    }
+    if (view === 'arsip' || view === 'kelola' || view === 'laporan') {
+      setView('beranda');
+    }
+    showToast('Anda telah keluar dari sesi admin.');
+  };
+
+  const openAdminLogin = (target: 'arsip' | 'kelola' | null = null) => {
+    setMobileMenuOpen(false);
+    setPendingAdminView(target);
+    setView('admin-login');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAdminLoginSuccess = (admin: AdminUser) => {
+    setAdminUser(admin);
+    const next = pendingAdminView || 'arsip';
+    setPendingAdminView(null);
+    setView(next);
+    showToast(`Login admin berhasil (${admin.username}).`);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const activeRubrics = useMemo(() => rubrics.filter((r) => r.isActive), [rubrics]);
@@ -250,6 +312,22 @@ export default function App() {
 
   const navigate = (next: ActiveView) => {
     setMobileMenuOpen(false);
+    if (next !== 'kolaborasi' && collabToken) {
+      setCollabToken(null);
+      try {
+        const url = new URL(window.location.href);
+        url.searchParams.delete('kolaborasi');
+        window.history.replaceState({}, '', url.toString());
+      } catch {
+        // Ignore history API errors
+      }
+    }
+    if ((next === 'arsip' || next === 'kelola') && !adminUser) {
+      setPendingAdminView(next);
+      setView('admin-login');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     if (next !== 'kelola') setBuilderInitialEvent(null);
     if (next === 'beranda') {
       setSelectedEventName('');
@@ -278,6 +356,12 @@ export default function App() {
 
   const openBuilderForEvent = (eventName: string | null) => {
     setBuilderInitialEvent(eventName);
+    if (!adminUser) {
+      setPendingAdminView('kelola');
+      setView('admin-login');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
     setView('kelola');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -291,7 +375,7 @@ export default function App() {
   };
 
   const handleDeleteSubmission = async (id: number) => {
-    const res = await authFetch(`/api/submissions/${id}`, { method: 'DELETE' });
+    const res = await adminFetch(`/api/submissions/${id}`, { method: 'DELETE' });
     const data = await res.json();
     if (!res.ok) {
       throw new Error(data.error || 'Gagal menghapus laporan.');
@@ -365,8 +449,8 @@ export default function App() {
                 })}
               </nav>
 
-              {/* Zone 3: Theme Toggle + Login / Account */}
-              <div className="hidden items-center gap-2.5 md:flex shrink-0">
+              {/* Zone 3: Theme Toggle + Admin + Login / Account */}
+              <div className="hidden items-center gap-2 md:flex shrink-0">
                 <motion.button
                   whileTap={{ scale: 0.92 }}
                   type="button"
@@ -378,18 +462,41 @@ export default function App() {
                   {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
                 </motion.button>
 
+                {adminUser ? (
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => void handleAdminLogout()}
+                    title={`Keluar dari admin (${adminUser.username})`}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-[#D87EA7] px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390] whitespace-nowrap shrink-0"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Admin · Keluar
+                  </motion.button>
+                ) : (
+                  <motion.button
+                    whileTap={{ scale: 0.96 }}
+                    type="button"
+                    onClick={() => openAdminLogin('arsip')}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/45 bg-white/15 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/28 whitespace-nowrap shrink-0"
+                  >
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Admin
+                  </motion.button>
+                )}
+
                 {!authReady ? (
-                  <div className="h-9 w-24 animate-pulse rounded-lg bg-white/25" />
+                  <div className="h-9 w-20 animate-pulse rounded-lg bg-white/25" />
                 ) : user ? (
                   <div className="flex items-center gap-2">
-                    <span className="max-w-[140px] truncate text-sm font-medium text-white">
+                    <span className="max-w-[120px] truncate text-xs font-medium text-white">
                       {user.displayName || user.email}
                     </span>
                     <motion.button
                       whileTap={{ scale: 0.96 }}
                       type="button"
                       onClick={() => void handleSignOut()}
-                      aria-label="Keluar dari akun"
+                      aria-label="Keluar dari akun Google"
                       className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white/20 px-3 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition-colors hover:bg-white/30 whitespace-nowrap shrink-0"
                     >
                       <LogOut className="h-3.5 w-3.5" />
@@ -403,7 +510,7 @@ export default function App() {
                     type="button"
                     disabled={signingIn}
                     onClick={() => void handleSignIn()}
-                    className="inline-flex min-h-[38px] items-center gap-2 rounded-lg bg-white px-4 py-2 text-xs font-semibold text-[#15424E] shadow-sm transition-colors hover:bg-[#F3FBFD] disabled:opacity-70 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-white px-3.5 py-1.5 text-xs font-semibold text-[#15424E] shadow-sm transition-colors hover:bg-[#F3FBFD] disabled:opacity-70 whitespace-nowrap shrink-0"
                   >
                     <LogIn className="h-3.5 w-3.5" />
                     {signingIn ? 'Memproses...' : 'Masuk'}
@@ -465,7 +572,27 @@ export default function App() {
                       );
                     })}
                   </nav>
-                  <div className="mt-3 border-t border-white/25 pt-3">
+                  <div className="mt-3 space-y-2 border-t border-white/25 pt-3">
+                    {adminUser ? (
+                      <button
+                        type="button"
+                        onClick={() => void handleAdminLogout()}
+                        className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg bg-[#D87EA7] px-4 py-2 text-sm font-semibold text-white"
+                      >
+                        <ShieldCheck className="h-4 w-4" />
+                        Keluar Admin ({adminUser.username})
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => openAdminLogin('arsip')}
+                        className="flex min-h-[42px] w-full items-center justify-center gap-2 rounded-lg border border-white/50 bg-white/15 px-4 py-2 text-sm font-semibold text-white"
+                      >
+                        <ShieldCheck className="h-4 w-4" />
+                        Login Admin
+                      </button>
+                    )}
+
                     {user ? (
                       <div className="flex items-center justify-between gap-2 px-1">
                         <div className="min-w-0">
@@ -491,7 +618,7 @@ export default function App() {
                         className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-lg bg-white px-4 py-2.5 text-sm font-semibold text-[#15424E]"
                       >
                         <LogIn className="h-4 w-4" />
-                        {signingIn ? 'Memproses...' : 'Masuk dengan Google'}
+                        {signingIn ? 'Memproses...' : 'Masuk dengan Google (Pengawas)'}
                       </button>
                     )}
                   </div>
@@ -969,6 +1096,7 @@ export default function App() {
                       (activeRubrics.length > 0 ? activeRubrics : rubrics)
                     }
                     user={user}
+                    isAdmin={Boolean(adminUser)}
                     onSelectRubric={(r) => setSelectedRubric(r)}
                     onBack={() => {
                       if (selectedRubric.category && eventGroups.some((g) => g.name === selectedRubric.category)) {
@@ -998,6 +1126,32 @@ export default function App() {
                 </div>
               )}
 
+              {/* LOGIN ADMIN */}
+              {view === 'admin-login' && (
+                <motion.div
+                  key="view-admin-login"
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <AdminLoginView
+                    reason={
+                      pendingAdminView === 'kelola'
+                        ? 'Masuk dengan username dan password admin untuk membuka Kelola Rubrik.'
+                        : pendingAdminView === 'arsip'
+                          ? 'Masuk dengan username dan password admin untuk membuka Arsip Laporan dan membuat Link Kolaborasi.'
+                          : undefined
+                    }
+                    onSuccess={(admin) => handleAdminLoginSuccess(admin)}
+                    onCancel={() => {
+                      setPendingAdminView(null);
+                      navigate('beranda');
+                    }}
+                  />
+                </motion.div>
+              )}
+
               {/* ARSIP LAPORAN */}
               {view === 'arsip' && (
                 <motion.div
@@ -1008,11 +1162,9 @@ export default function App() {
                   transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
                 >
                   <ArchiveList
-                    user={user}
+                    isAdmin={Boolean(adminUser)}
                     rubrics={rubrics}
-                    onSignIn={async () => {
-                      await handleSignIn();
-                    }}
+                    onRequireAdminLogin={() => openAdminLogin('arsip')}
                     onOpenReport={(detail) => {
                       setActiveReport(detail);
                       setView('laporan');
@@ -1034,9 +1186,34 @@ export default function App() {
                 >
                   <SubmissionReportView
                     submission={activeReport}
-                    onBack={() => navigate('arsip')}
-                    canDelete={Boolean(user)}
+                    onBack={() => navigate(adminUser ? 'arsip' : 'beranda')}
+                    backLabel={adminUser ? 'Kembali ke Arsip' : 'Kembali ke Beranda'}
+                    isAdmin={Boolean(adminUser)}
+                    canDelete={Boolean(adminUser)}
                     onDelete={handleDeleteSubmission}
+                    onUpdated={(next) => {
+                      setActiveReport(next);
+                      showToast('Laporan diperbarui.');
+                    }}
+                  />
+                </motion.div>
+              )}
+
+              {/* KOLABORASI PENGAWAS TAMBAHAN */}
+              {view === 'kolaborasi' && collabToken && (
+                <motion.div
+                  key={`view-kolaborasi-${collabToken}`}
+                  initial={{ opacity: 0, y: 12 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -8 }}
+                  transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
+                >
+                  <CollabFillView
+                    token={collabToken}
+                    user={user}
+                    authReady={authReady}
+                    onRequireSignIn={handleSignIn}
+                    onGoHome={() => navigate('beranda')}
                   />
                 </motion.div>
               )}
@@ -1053,10 +1230,8 @@ export default function App() {
                   <RubricBuilder
                     rubrics={rubrics}
                     initialEventName={builderInitialEvent}
-                    user={user}
-                    onSignIn={async () => {
-                      await handleSignIn();
-                    }}
+                    isAdmin={Boolean(adminUser)}
+                    onRequireAdminLogin={() => openAdminLogin('kelola')}
                     onRubricsChanged={loadRubricsAndStats}
                     onFillRubric={openFillRubric}
                   />

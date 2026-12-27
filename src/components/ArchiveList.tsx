@@ -9,11 +9,10 @@ import {
   Paperclip,
   Search,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { adminFetch } from '../lib/adminClient.ts';
 import { formatDateId, formatScore } from '../lib/scoring.ts';
 import { downloadSubmissionPdf } from '../lib/pdfExport.ts';
 import type {
-  AuthUserProfile,
   Rubric,
   SubmissionDetail,
   SubmissionSummary,
@@ -21,17 +20,17 @@ import type {
 } from '../lib/types.ts';
 
 interface ArchiveListProps {
-  user: AuthUserProfile | null;
+  isAdmin: boolean;
   rubrics: Rubric[];
-  onSignIn: () => Promise<void>;
+  onRequireAdminLogin: () => void;
   onOpenReport: (submission: SubmissionDetail) => void;
   onStartNew: () => void;
 }
 
 export function ArchiveList({
-  user,
+  isAdmin,
   rubrics,
-  onSignIn,
+  onRequireAdminLogin,
   onOpenReport,
   onStartNew,
 }: ArchiveListProps) {
@@ -45,7 +44,7 @@ export function ArchiveList({
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
 
   useEffect(() => {
-    if (!user) {
+    if (!isAdmin) {
       setItems([]);
       setRecaps([]);
       return;
@@ -65,8 +64,8 @@ export function ArchiveList({
         const recapQuery = recapParams.toString();
 
         const [res, recapRes] = await Promise.all([
-          authFetch(`/api/submissions${query ? `?${query}` : ''}`),
-          authFetch(`/api/submissions/recap${recapQuery ? `?${recapQuery}` : ''}`),
+          adminFetch(`/api/submissions${query ? `?${query}` : ''}`),
+          adminFetch(`/api/submissions/recap${recapQuery ? `?${recapQuery}` : ''}`),
         ]);
         const data = await res.json();
         if (!res.ok) {
@@ -90,10 +89,10 @@ export function ArchiveList({
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [user, search, rubricFilter]);
+  }, [isAdmin, search, rubricFilter]);
 
   const fetchDetail = async (id: number): Promise<SubmissionDetail> => {
-    const res = await authFetch(`/api/submissions/${id}`);
+    const res = await adminFetch(`/api/submissions/${id}`);
     const data = await res.json();
     if (!res.ok) {
       throw new Error(data.error || 'Gagal memuat detail laporan.');
@@ -127,27 +126,27 @@ export function ArchiveList({
     }
   };
 
-  if (!user) {
+  if (!isAdmin) {
     return (
       <div className="mx-auto max-w-xl rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#63BAC9] text-white shadow-sm">
           <FileSearch className="h-6 w-6" />
         </div>
         <h1 className="mt-4 font-serif-display text-2xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
-          Masuk untuk Melihat Arsip Laporan
+          Login Admin Diperlukan
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
-          Hasil pengawasan yang telah Anda isi dan tanda tangani disimpan aman di database. Masuk dengan akun Google untuk mencari, membuka, atau mengunduh ulang PDF laporan.
+          Arsip laporan dan pembuatan link kolaborasi hanya dapat diakses oleh admin menggunakan username dan password admin.
         </p>
         <motion.button
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.96 }}
           type="button"
-          onClick={() => void onSignIn()}
+          onClick={onRequireAdminLogin}
           className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390]"
         >
           <LogIn className="h-4 w-4" />
-          Masuk dengan Google
+          Login Admin
         </motion.button>
       </div>
     );
@@ -161,9 +160,7 @@ export function ArchiveList({
             Arsip Hasil Pengawasan
           </h1>
           <p className="mt-1.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
-            {user.role === 'admin'
-              ? 'Menampilkan seluruh hasil pengawasan dari semua pengawas HMPGSD XIII.'
-              : 'Menampilkan seluruh hasil pengawasan yang Anda kirimkan.'}
+            Menampilkan seluruh hasil pengawasan dari semua pengawas HMPGSD XIII.
           </p>
         </div>
         <motion.button
@@ -375,6 +372,11 @@ export function ArchiveList({
                       </p>
                       <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                         {item.committeeName || item.rubricCode}
+                        {item.supervisorCount && item.supervisorCount > 1 && (
+                          <span className="ml-1.5 font-semibold text-[#287D8D] dark:text-[#7CD0DE]">
+                            · {item.supervisorCount} pengawas
+                          </span>
+                        )}
                         {item.attachmentCount > 0 && (
                           <span className="ml-1.5 inline-flex items-center gap-0.5">
                             · <Paperclip className="h-3 w-3" />
@@ -448,6 +450,11 @@ export function ArchiveList({
                     </p>
                     <p className="mt-0.5 text-xs text-[#4C717B] dark:text-[#9FC2CC]">
                       {item.assessorName} · {item.assessorNim}
+                      {item.supervisorCount && item.supervisorCount > 1 && (
+                        <span className="ml-1.5 font-semibold text-[#287D8D] dark:text-[#7CD0DE]">
+                          · {item.supervisorCount} pengawas
+                        </span>
+                      )}
                     </p>
                   </div>
                   <div className="shrink-0 text-right">

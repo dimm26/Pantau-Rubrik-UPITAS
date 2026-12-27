@@ -19,8 +19,31 @@ import {
   calculateRubricScore,
   calculateSupervisorAverages,
 } from '../lib/scoring.js';
+import {
+  COLLAB_DEFAULT_TTL_MS,
+  deriveCollabEntryId,
+  ensurePrimaryPerson,
+  generateCollabToken,
+  hashCollabToken,
+  isCollabExpired,
+  isValidCollabTokenFormat,
+  mergeCollaboratorEntry,
+  timingSafeHexEqual,
+  type StoredCollabMeta,
+} from '../lib/collab.js';
+import {
+  parseStoredAdminCredential,
+  serializeStoredAdminCredential,
+  SYSTEM_ADMIN_EMAIL,
+  SYSTEM_ADMIN_ENV_UID,
+  SYSTEM_ADMIN_UID,
+  type StoredAdminCredential,
+} from '../lib/adminAuth.js';
 import type {
   AuthUserProfile,
+  CollabInviteView,
+  CollabParticipantSummary,
+  CollabStatus,
   EvaluatedPersonInput,
   EvaluatedPersonResult,
   FormulaType,
@@ -35,12 +58,118 @@ import type {
   SupervisorRecap,
 } from '../lib/types.js';
 
-type SnapshotWithPeople = Rubric & { _evaluatedPeople?: EvaluatedPersonResult[] };
+type SnapshotWithPeople = Rubric & {
+  _evaluatedPeople?: EvaluatedPersonResult[];
+  _collab?: StoredCollabMeta;
+};
 
-const ADMIN_EMAILS = new Set<string>([
-  'dimaszakayev@gmail.com',
-  'n17131989@gmail.com',
-]);
+function stripSnapshotMeta(raw: SnapshotWithPeople): {
+  cleanSnapshot: Rubric;
+  evaluatedPeople?: EvaluatedPersonResult[];
+  collab?: StoredCollabMeta;
+} {
+  const { _evaluatedPeople, _collab, ...cleanSnapshot } = raw;
+  return {
+    cleanSnapshot,
+    evaluatedPeople: Array.isArray(_evaluatedPeople) ? _evaluatedPeople : undefined,
+    collab: _collab && typeof _collab === 'object' ? _collab : undefined,
+  };
+}
+
+function buildCollabStatus(
+  collab: StoredCollabMeta | undefined,
+  people: EvaluatedPersonResult[] | undefined,
+): CollabStatus | null {
+  if (!collab) return null;
+  const expired = isCollabExpired(collab.expiresAt);
+  const entryCount = Array.isArray(people) && people.length > 0 ? Math.max(0, people.length - 1) : 0;
+  return {
+    enabled: Boolean(collab.enabled) && !expired,
+    createdAt: collab.createdAt,
+    expiresAt: collab.expiresAt,
+    expired,
+    entryCount,
+  };
+}
+
+function buildCollabInviteView(params: {
+  row: typeof submissions.$inferSelect;
+  cleanSnapshot: Rubric;
+  evaluatedPeople?: EvaluatedPersonResult[];
+  collab: StoredCollabMeta;
+  viewerUid?: string;
+}): CollabInviteView {
+  const { row, cleanSnapshot, evaluatedPeople, collab, viewerUid } = params;
+  const selfEntryId = viewerUid ? deriveCollabEntryId(viewerUid) : null;
+  const owners = collab.entryOwners ?? {};
+  const list = ensurePrimaryPerson(evaluatedPeople, {
+    assessorName: row.assessorName,
+    assessorNim: row.assessorNim,
+    scores: row.scores,
+    itemNotes: row.itemNotes,
+    signatureDataUrl: row.signatureDataUrl,
+  });
+
+  const participants: CollabParticipantSummary[] = list.map((p, idx) => {
+    const existingRes = evaluatedPeople?.[idx];
+    const isPrimary = idx === 0;
+    const isSelf =
+      !isPrimary &&
+      Boolean(viewerUid) &&
+      (owners[p.id] === viewerUid || p.id === selfEntryId);
+    const computedScore = existingRes
+      ? existingRes.finalScore
+      : isPrimary
+        ? row.finalScore
+        : 0;
+    const computedLetter = existingRes
+      ? existingRes.gradeLetter
+      : isPrimary
+        ? row.gradeLetter
+        : '-';
+    return {
+      name: p.name,
+      roleLabel: p.roleLabel,
+      entryMode: p.entryMode === 'direct' ? 'direct' : 'rubric',
+      finalScore: computedScore,
+      gradeLetter: computedLetter,
+      hasSignature: Boolean(p.signatureDataUrl || (isPrimary && row.signatureDataUrl)),
+      isPrimary,
+      ...(isSelf ? { isSelf: true } : {}),
+    };
+  });
+
+  let selfEntry: CollabInviteView['selfEntry'] = null;
+  if (viewerUid && selfEntryId) {
+    const matched = list.find(
+      (p, idx) => idx > 0 && (owners[p.id] === viewerUid || p.id === selfEntryId),
+    );
+    if (matched) {
+      selfEntry = {
+        name: matched.name,
+        roleLabel: matched.roleLabel,
+        scores: { ...(matched.scores || {}) },
+        itemNotes: { ...(matched.itemNotes || {}) },
+        signatureDataUrl: matched.signatureDataUrl || '',
+      };
+    }
+  }
+
+  return {
+    submissionCode: row.submissionCode,
+    committeeName: row.committeeName,
+    assessmentDate: row.assessmentDate,
+    primaryAssessorName: row.assessorName,
+    rubric: cleanSnapshot,
+    participants,
+    averageScore: row.finalScore,
+    gradeLetter: row.gradeLetter,
+    gradeLabel: row.gradeLabel,
+    expiresAt: collab.expiresAt,
+    expired: isCollabExpired(collab.expiresAt),
+    selfEntry,
+  };
+}
 
 export async function getOrCreateUser(
   uid: string,
@@ -48,18 +177,17 @@ export async function getOrCreateUser(
   displayName: string,
 ): Promise<AuthUserProfile> {
   try {
-    const normalizedEmail = (email || '').trim().toLowerCase();
     const existing = await db.select().from(users).where(eq(users.uid, uid)).limit(1);
     if (existing.length > 0) {
       const row = existing[0];
-      const shouldPromote = ADMIN_EMAILS.has(normalizedEmail) && row.role !== 'admin';
-      if (shouldPromote || (displayName && displayName !== row.displayName) || (email && email !== row.email)) {
+      if ((displayName && displayName !== row.displayName) || (email && email !== row.email)) {
         const updated = await db
           .update(users)
           .set({
             email: email || row.email,
             displayName: displayName || row.displayName,
-            role: shouldPromote ? 'admin' : row.role,
+            // Google Sign-In users are strictly pengawas; admin access requires username/password login
+            role: 'pengawas',
           })
           .where(eq(users.id, row.id))
           .returning();
@@ -69,7 +197,7 @@ export async function getOrCreateUser(
           uid: u.uid,
           email: u.email,
           displayName: u.displayName,
-          role: u.role === 'admin' ? 'admin' : 'pengawas',
+          role: 'pengawas',
         };
       }
       return {
@@ -77,16 +205,9 @@ export async function getOrCreateUser(
         uid: row.uid,
         email: row.email,
         displayName: row.displayName,
-        role: row.role === 'admin' ? 'admin' : 'pengawas',
+        role: 'pengawas',
       };
     }
-
-    const totalUsersResult = await db
-      .select({ count: sql<number>`count(*)::int` })
-      .from(users);
-    const isFirstUser = (totalUsersResult[0]?.count ?? 0) === 0;
-    const assignedRole =
-      ADMIN_EMAILS.has(normalizedEmail) || isFirstUser ? 'admin' : 'pengawas';
 
     const inserted = await db
       .insert(users)
@@ -94,13 +215,14 @@ export async function getOrCreateUser(
         uid,
         email: email || '',
         displayName: displayName || email.split('@')[0] || 'Pengawas',
-        role: assignedRole,
+        role: 'pengawas',
       })
       .onConflictDoUpdate({
         target: users.uid,
         set: {
           email: email || '',
           displayName: displayName || email.split('@')[0] || 'Pengawas',
+          role: 'pengawas',
         },
       })
       .returning();
@@ -111,11 +233,143 @@ export async function getOrCreateUser(
       uid: u.uid,
       email: u.email,
       displayName: u.displayName,
-      role: u.role === 'admin' ? 'admin' : 'pengawas',
+      role: 'pengawas',
     };
   } catch (error) {
     console.error('Database user upsert failed:', error);
     throw new Error('Gagal memverifikasi profil pengguna. Silakan coba lagi.', { cause: error });
+  }
+}
+
+export async function getStoredAdminCredential(): Promise<StoredAdminCredential | null> {
+  try {
+    const rows = await db
+      .select()
+      .from(users)
+      .where(eq(users.uid, SYSTEM_ADMIN_UID))
+      .limit(1);
+    if (rows.length === 0) return null;
+    return parseStoredAdminCredential(rows[0].displayName);
+  } catch (error) {
+    console.error('Database getStoredAdminCredential failed:', error);
+    throw new Error('Gagal memeriksa konfigurasi akun admin.', { cause: error });
+  }
+}
+
+export async function claimFirstRunAdminCredential(
+  username: string,
+  salt: string,
+  hash: string,
+): Promise<AuthUserProfile> {
+  const serialized = serializeStoredAdminCredential(username, salt, hash);
+  try {
+    return await db.transaction(async (tx) => {
+      const existing = await tx
+        .select()
+        .from(users)
+        .where(eq(users.uid, SYSTEM_ADMIN_UID))
+        .for('update')
+        .limit(1);
+
+      if (existing.length > 0 && parseStoredAdminCredential(existing[0].displayName)) {
+        throw new Error('ALREADY_CONFIGURED');
+      }
+
+      const [saved] = await tx
+        .insert(users)
+        .values({
+          uid: SYSTEM_ADMIN_UID,
+          email: SYSTEM_ADMIN_EMAIL,
+          displayName: serialized,
+          role: 'admin',
+        })
+        .onConflictDoUpdate({
+          target: users.uid,
+          set: {
+            email: SYSTEM_ADMIN_EMAIL,
+            displayName: serialized,
+            role: 'admin',
+          },
+        })
+        .returning();
+
+      return {
+        id: saved.id,
+        uid: saved.uid,
+        email: saved.email,
+        displayName: username.trim(),
+        role: 'admin',
+      };
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'ALREADY_CONFIGURED') {
+      throw error;
+    }
+    console.error('Database claimFirstRunAdminCredential failed:', error);
+    throw new Error('Gagal menyimpan kredensial admin pertama.', { cause: error });
+  }
+}
+
+export async function getOrCreateSystemAdminUser(
+  username: string,
+  source: 'env' | 'db',
+): Promise<AuthUserProfile> {
+  const targetUid = source === 'db' ? SYSTEM_ADMIN_UID : SYSTEM_ADMIN_ENV_UID;
+  try {
+    const existing = await db
+      .select()
+      .from(users)
+      .where(eq(users.uid, targetUid))
+      .limit(1);
+    if (existing.length > 0) {
+      return {
+        id: existing[0].id,
+        uid: existing[0].uid,
+        email: existing[0].email,
+        displayName: username.trim() || 'Admin',
+        role: 'admin',
+      };
+    }
+
+    const [inserted] = await db
+      .insert(users)
+      .values({
+        uid: targetUid,
+        email: SYSTEM_ADMIN_EMAIL,
+        displayName: source === 'env' ? `Admin (${username.trim()})` : username.trim(),
+        role: 'admin',
+      })
+      .onConflictDoNothing({ target: users.uid })
+      .returning();
+
+    if (inserted) {
+      return {
+        id: inserted.id,
+        uid: inserted.uid,
+        email: inserted.email,
+        displayName: username.trim() || 'Admin',
+        role: 'admin',
+      };
+    }
+
+    const fallback = await db
+      .select()
+      .from(users)
+      .where(eq(users.uid, targetUid))
+      .limit(1);
+    if (fallback.length === 0) {
+      throw new Error('Akun sistem admin tidak ditemukan.');
+    }
+    return {
+      id: fallback[0].id,
+      uid: fallback[0].uid,
+      email: fallback[0].email,
+      displayName: username.trim() || 'Admin',
+      role: 'admin',
+    };
+  } catch (error) {
+    console.error('Database getOrCreateSystemAdminUser failed:', error);
+    throw new Error('Gagal menyiapkan sesi admin.', { cause: error });
   }
 }
 
@@ -564,6 +818,7 @@ export interface CreateSubmissionInput {
 export async function createSubmissionRecord(
   input: CreateSubmissionInput,
   userId: number,
+  isAdmin = false,
 ): Promise<SubmissionDetail> {
   const rubric = await getRubricById(input.rubricId);
   if (!rubric) {
@@ -689,7 +944,7 @@ export async function createSubmissionRecord(
       return inserted.id;
     });
 
-    const detail = await getSubmissionById(submissionId, userId, true);
+    const detail = await getSubmissionById(submissionId, userId, isAdmin);
     if (!detail) {
       throw new Error('Hasil pengawasan gagal dimuat setelah disimpan.');
     }
@@ -749,24 +1004,32 @@ export async function listSubmissions(params: {
       .where(whereClause)
       .orderBy(desc(submissions.createdAt), desc(submissions.id));
 
-    return rows.map((row) => ({
-      id: row.id,
-      submissionCode: row.submissionCode,
-      rubricId: row.rubricId,
-      rubricCode: row.rubricSnapshot?.code || '-',
-      rubricTitle: row.rubricSnapshot?.title || 'Rubrik',
-      assessorName: row.assessorName,
-      assessorNim: row.assessorNim,
-      assessmentDate: row.assessmentDate,
-      committeeName: row.committeeName,
-      finalScore: row.finalScore,
-      scaleMax: row.rubricSnapshot?.scaleMax || 100,
-      gradeLabel: row.gradeLabel,
-      gradeLetter: row.gradeLetter,
-      passed: row.passed,
-      attachmentCount: Number(row.attachmentCount) || 0,
-      createdAt: row.createdAt.toISOString(),
-    }));
+    return rows.map((row) => {
+      const meta = stripSnapshotMeta(row.rubricSnapshot as SnapshotWithPeople);
+      const supervisorCount =
+        meta.evaluatedPeople && meta.evaluatedPeople.length > 0
+          ? meta.evaluatedPeople.length
+          : 1;
+      return {
+        id: row.id,
+        submissionCode: row.submissionCode,
+        rubricId: row.rubricId,
+        rubricCode: row.rubricSnapshot?.code || '-',
+        rubricTitle: row.rubricSnapshot?.title || 'Rubrik',
+        assessorName: row.assessorName,
+        assessorNim: row.assessorNim,
+        assessmentDate: row.assessmentDate,
+        committeeName: row.committeeName,
+        finalScore: row.finalScore,
+        scaleMax: row.rubricSnapshot?.scaleMax || 100,
+        gradeLabel: row.gradeLabel,
+        gradeLetter: row.gradeLetter,
+        passed: row.passed,
+        attachmentCount: Number(row.attachmentCount) || 0,
+        supervisorCount,
+        createdAt: row.createdAt.toISOString(),
+      };
+    });
   } catch (error) {
     console.error('Database listSubmissions failed:', error);
     throw new Error('Gagal memuat arsip hasil pengawasan.', { cause: error });
@@ -792,17 +1055,22 @@ export async function getSubmissionById(
       .where(eq(submissionAttachments.submissionId, row.id))
       .orderBy(asc(submissionAttachments.id));
 
-    // Build automatic multi-supervisor recap for this same rubricId + committeeName
-    const recaps = await listSupervisorRecaps({
-      userId,
-      isAdmin,
-      rubricId: row.rubricId,
-      committeeName: row.committeeName,
-    });
-    const supervisorRecap = recaps[0] ?? null;
+    // Only admin sessions receive cross-supervisor recaps, collab status, or management rights
+    const supervisorRecap = isAdmin
+      ? (
+          await listSupervisorRecaps({
+            userId,
+            isAdmin: true,
+            rubricId: row.rubricId,
+            committeeName: row.committeeName,
+          })
+        )[0] ?? null
+      : null;
 
-    const rawSnapshot = row.rubricSnapshot as SnapshotWithPeople;
-    const { _evaluatedPeople, ...cleanSnapshot } = rawSnapshot;
+    const { cleanSnapshot, evaluatedPeople, collab } = stripSnapshotMeta(
+      row.rubricSnapshot as SnapshotWithPeople,
+    );
+    const canManage = isAdmin;
 
     return {
       id: row.id,
@@ -834,8 +1102,10 @@ export async function getSubmissionById(
         caption: a.caption,
         createdAt: a.createdAt.toISOString(),
       })),
-      evaluatedPeople: Array.isArray(_evaluatedPeople) ? _evaluatedPeople : undefined,
+      evaluatedPeople,
       supervisorRecap,
+      collabStatus: canManage ? buildCollabStatus(collab, evaluatedPeople) : null,
+      canManage,
       createdAt: row.createdAt.toISOString(),
     };
   } catch (error) {
@@ -861,7 +1131,7 @@ export async function deleteSubmissionById(
     if (rows.length === 0) {
       throw new Error('NOT_FOUND');
     }
-    if (!isAdmin && rows[0].ownerId !== userId) {
+    if (!isAdmin) {
       throw new Error('FORBIDDEN');
     }
     await db.delete(submissions).where(eq(submissions.id, id));
@@ -964,5 +1234,356 @@ export async function listSupervisorRecaps(options: {
   } catch (error) {
     console.error('Database listSupervisorRecaps failed:', error);
     throw new Error('Gagal memuat rekap rata-rata Nilai Akhir pengawas.', { cause: error });
+  }
+}
+
+export async function manageSubmissionCollab(
+  submissionId: number,
+  userId: number,
+  isAdmin: boolean,
+  action: 'create' | 'disable',
+): Promise<{ token?: string; status: CollabStatus }> {
+  try {
+    return await db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(submissions)
+        .where(eq(submissions.id, submissionId))
+        .for('update')
+        .limit(1);
+      if (rows.length === 0) {
+        throw new Error('NOT_FOUND');
+      }
+      const row = rows[0];
+      if (!isAdmin) {
+        throw new Error('FORBIDDEN');
+      }
+
+      const { cleanSnapshot, evaluatedPeople, collab } = stripSnapshotMeta(
+        row.rubricSnapshot as SnapshotWithPeople,
+      );
+      const nowIso = new Date().toISOString();
+      let nextCollab: StoredCollabMeta;
+      let rawToken: string | undefined;
+
+      if (action === 'create') {
+        rawToken = generateCollabToken();
+        nextCollab = {
+          enabled: true,
+          tokenHash: hashCollabToken(rawToken),
+          createdAt: nowIso,
+          expiresAt: new Date(Date.now() + COLLAB_DEFAULT_TTL_MS).toISOString(),
+          entryOwners: { ...(collab?.entryOwners ?? {}) },
+        };
+      } else {
+        nextCollab = {
+          enabled: false,
+          tokenHash: '',
+          createdAt: collab?.createdAt ?? nowIso,
+          expiresAt: nowIso,
+          entryOwners: { ...(collab?.entryOwners ?? {}) },
+        };
+      }
+
+      const nextSnapshot: SnapshotWithPeople = {
+        ...cleanSnapshot,
+        ...(evaluatedPeople ? { _evaluatedPeople: evaluatedPeople } : {}),
+        _collab: nextCollab,
+      };
+
+      await tx
+        .update(submissions)
+        .set({ rubricSnapshot: nextSnapshot })
+        .where(eq(submissions.id, submissionId));
+
+      return {
+        ...(rawToken ? { token: rawToken } : {}),
+        status: buildCollabStatus(nextCollab, evaluatedPeople)!,
+      };
+    });
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'NOT_FOUND' || error.message === 'FORBIDDEN')
+    ) {
+      throw error;
+    }
+    console.error('Database manageSubmissionCollab failed:', error);
+    throw new Error('Gagal memperbarui pengaturan link kolaborasi.', { cause: error });
+  }
+}
+
+export async function getCollabInviteByToken(
+  token: string,
+  viewerUid?: string,
+): Promise<CollabInviteView | null> {
+  if (!isValidCollabTokenFormat(token)) {
+    return null;
+  }
+  const tokenHash = hashCollabToken(token);
+  try {
+    const rows = await db
+      .select()
+      .from(submissions)
+      .where(sql`${submissions.rubricSnapshot}->'_collab'->>'tokenHash' = ${tokenHash}`)
+      .limit(1);
+    if (rows.length === 0) return null;
+    const row = rows[0];
+    const { cleanSnapshot, evaluatedPeople, collab } = stripSnapshotMeta(
+      row.rubricSnapshot as SnapshotWithPeople,
+    );
+    if (!collab || !collab.enabled || !timingSafeHexEqual(collab.tokenHash, tokenHash)) {
+      return null;
+    }
+    return buildCollabInviteView({
+      row,
+      cleanSnapshot,
+      evaluatedPeople,
+      collab,
+      viewerUid,
+    });
+  } catch (error) {
+    console.error('Database getCollabInviteByToken failed:', error);
+    throw new Error('Gagal memuat tautan kolaborasi.', { cause: error });
+  }
+}
+
+export interface UpsertCollabEntryInput {
+  name: string;
+  roleLabel?: string;
+  scores: Record<string, number>;
+  itemNotes: Record<string, string>;
+  signatureDataUrl: string;
+}
+
+export async function upsertCollabEntry(
+  token: string,
+  viewerUid: string,
+  input: UpsertCollabEntryInput,
+): Promise<{ invite: CollabInviteView; updatedExisting: boolean }> {
+  if (!isValidCollabTokenFormat(token)) {
+    throw new Error('COLLAB_NOT_FOUND');
+  }
+  const tokenHash = hashCollabToken(token);
+  try {
+    return await db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(submissions)
+        .where(sql`${submissions.rubricSnapshot}->'_collab'->>'tokenHash' = ${tokenHash}`)
+        .for('update')
+        .limit(1);
+      if (rows.length === 0) {
+        throw new Error('COLLAB_NOT_FOUND');
+      }
+      const row = rows[0];
+      const { cleanSnapshot, evaluatedPeople, collab } = stripSnapshotMeta(
+        row.rubricSnapshot as SnapshotWithPeople,
+      );
+      if (!collab || !collab.enabled || !timingSafeHexEqual(collab.tokenHash, tokenHash)) {
+        throw new Error('COLLAB_NOT_FOUND');
+      }
+      if (isCollabExpired(collab.expiresAt)) {
+        throw new Error('COLLAB_EXPIRED');
+      }
+
+      // Validate collaborator's scores authoritatively on the server
+      const singleScoring = calculateRubricScore(cleanSnapshot, input.scores);
+      if (singleScoring.formulaError) {
+        throw new Error(`Rumus rubrik bermasalah: ${singleScoring.formulaError}`);
+      }
+      if (singleScoring.requiredMissing.length > 0) {
+        throw new Error(
+          `Masih ada ${singleScoring.requiredMissing.length} indikator wajib yang belum diisi (${singleScoring.requiredMissing.slice(0, 4).join(', ')}).`,
+        );
+      }
+
+      const existingList = ensurePrimaryPerson(evaluatedPeople, {
+        assessorName: row.assessorName,
+        assessorNim: row.assessorNim,
+        scores: row.scores,
+        itemNotes: row.itemNotes,
+        signatureDataUrl: row.signatureDataUrl,
+      });
+
+      const entryId = deriveCollabEntryId(viewerUid);
+      const { nextList, updatedExisting } = mergeCollaboratorEntry(existingList, {
+        id: entryId,
+        name: input.name.trim(),
+        roleLabel: input.roleLabel?.trim() || undefined,
+        entryMode: 'rubric',
+        signatureDataUrl: input.signatureDataUrl,
+        scores: input.scores,
+        itemNotes: input.itemNotes,
+      });
+
+      const summary = calculateEvaluatedPeopleSummary(cleanSnapshot, nextList);
+      if (summary.formulaError) {
+        throw new Error(`Rumus rubrik bermasalah: ${summary.formulaError}`);
+      }
+      if (summary.incompletePeople.length > 0) {
+        const first = summary.incompletePeople[0];
+        throw new Error(
+          `Penilaian untuk "${first.name}" belum lengkap (${first.missingCount} indikator wajib belum diisi).`,
+        );
+      }
+
+      const nextCollab: StoredCollabMeta = {
+        ...collab,
+        entryOwners: {
+          ...(collab.entryOwners ?? {}),
+          [entryId]: viewerUid,
+        },
+      };
+
+      const nextSnapshot: SnapshotWithPeople = {
+        ...cleanSnapshot,
+        _evaluatedPeople: summary.peopleResults,
+        _collab: nextCollab,
+      };
+
+      const [updatedRow] = await tx
+        .update(submissions)
+        .set({
+          rubricSnapshot: nextSnapshot,
+          rawScore: summary.averageRawScore,
+          finalScore: summary.averageScore,
+          gradeLabel: summary.gradeLabel,
+          gradeLetter: summary.gradeLetter,
+          passed: summary.passed,
+        })
+        .where(eq(submissions.id, row.id))
+        .returning();
+
+      return {
+        updatedExisting,
+        invite: buildCollabInviteView({
+          row: updatedRow,
+          cleanSnapshot,
+          evaluatedPeople: summary.peopleResults,
+          collab: nextCollab,
+          viewerUid,
+        }),
+      };
+    });
+  } catch (error) {
+    if (error instanceof Error) {
+      if (
+        error.message === 'COLLAB_NOT_FOUND' ||
+        error.message === 'COLLAB_EXPIRED' ||
+        error.message === 'CANNOT_OVERWRITE_PRIMARY' ||
+        error.message === 'MAX_SUPERVISORS_REACHED' ||
+        error.message.includes('belum diisi') ||
+        error.message.includes('belum lengkap') ||
+        error.message.includes('Rumus')
+      ) {
+        throw error;
+      }
+    }
+    console.error('Database upsertCollabEntry failed:', error);
+    throw new Error('Gagal menyimpan penilaian kolaborasi ke laporan.', { cause: error });
+  }
+}
+
+export async function removeCollabEntry(
+  submissionId: number,
+  userId: number,
+  isAdmin: boolean,
+  entryId: string,
+): Promise<SubmissionDetail> {
+  try {
+    await db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(submissions)
+        .where(eq(submissions.id, submissionId))
+        .for('update')
+        .limit(1);
+      if (rows.length === 0) throw new Error('NOT_FOUND');
+      const row = rows[0];
+      if (!isAdmin) {
+        throw new Error('FORBIDDEN');
+      }
+
+      const { cleanSnapshot, evaluatedPeople, collab } = stripSnapshotMeta(
+        row.rubricSnapshot as SnapshotWithPeople,
+      );
+      if (!evaluatedPeople || evaluatedPeople.length <= 1) {
+        throw new Error('CANNOT_REMOVE_PRIMARY');
+      }
+      const targetIdx = evaluatedPeople.findIndex((p) => p.id === entryId);
+      if (targetIdx < 0) throw new Error('ENTRY_NOT_FOUND');
+      if (targetIdx === 0) throw new Error('CANNOT_REMOVE_PRIMARY');
+
+      const remainingInputs: EvaluatedPersonInput[] = evaluatedPeople
+        .filter((p) => p.id !== entryId)
+        .map((p, idx) => ({
+          id: p.id,
+          name: p.name,
+          roleLabel: p.roleLabel,
+          entryMode: p.entryMode === 'direct' ? 'direct' : 'rubric',
+          directScore: p.entryMode === 'direct' ? p.directScore ?? p.finalScore : undefined,
+          signatureDataUrl: p.signatureDataUrl || (idx === 0 ? row.signatureDataUrl : ''),
+          scores: { ...(p.scores || {}) },
+          itemNotes: { ...(p.itemNotes || {}) },
+        }));
+
+      const nextOwners = { ...(collab?.entryOwners ?? {}) };
+      delete nextOwners[entryId];
+      const nextCollab = collab ? { ...collab, entryOwners: nextOwners } : undefined;
+
+      if (remainingInputs.length === 1 && remainingInputs[0].entryMode !== 'direct') {
+        const single = calculateRubricScore(cleanSnapshot, remainingInputs[0].scores);
+        const nextSnapshot: SnapshotWithPeople = {
+          ...cleanSnapshot,
+          ...(nextCollab ? { _collab: nextCollab } : {}),
+        };
+        await tx
+          .update(submissions)
+          .set({
+            rubricSnapshot: nextSnapshot,
+            rawScore: single.rawScore,
+            finalScore: single.finalScore,
+            gradeLabel: single.gradeLabel,
+            gradeLetter: single.gradeLetter,
+            passed: single.passed,
+          })
+          .where(eq(submissions.id, submissionId));
+      } else {
+        const summary = calculateEvaluatedPeopleSummary(cleanSnapshot, remainingInputs);
+        const nextSnapshot: SnapshotWithPeople = {
+          ...cleanSnapshot,
+          _evaluatedPeople: summary.peopleResults,
+          ...(nextCollab ? { _collab: nextCollab } : {}),
+        };
+        await tx
+          .update(submissions)
+          .set({
+            rubricSnapshot: nextSnapshot,
+            rawScore: summary.averageRawScore,
+            finalScore: summary.averageScore,
+            gradeLabel: summary.gradeLabel,
+            gradeLetter: summary.gradeLetter,
+            passed: summary.passed,
+          })
+          .where(eq(submissions.id, submissionId));
+      }
+    });
+
+    const refreshed = await getSubmissionById(submissionId, userId, isAdmin);
+    if (!refreshed) throw new Error('NOT_FOUND');
+    return refreshed;
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      (error.message === 'NOT_FOUND' ||
+        error.message === 'FORBIDDEN' ||
+        error.message === 'ENTRY_NOT_FOUND' ||
+        error.message === 'CANNOT_REMOVE_PRIMARY')
+    ) {
+      throw error;
+    }
+    console.error('Database removeCollabEntry failed:', error);
+    throw new Error('Gagal menghapus nilai pengawas tambahan.', { cause: error });
   }
 }

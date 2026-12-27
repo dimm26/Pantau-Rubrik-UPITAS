@@ -39,11 +39,13 @@ import {
   type SubmissionDetail,
 } from '../lib/types.ts';
 import { authFetch } from '../lib/firebase.ts';
+import { adminFetch, getAdminToken } from '../lib/adminClient.ts';
 
 interface RubricFillerProps {
   rubric: Rubric;
   availableRubrics: Rubric[];
   user: AuthUserProfile | null;
+  isAdmin?: boolean;
   onSelectRubric: (rubric: Rubric) => void;
   onBack: () => void;
   onRequireSignIn: () => Promise<AuthUserProfile | null>;
@@ -64,6 +66,7 @@ export function RubricFiller({
   rubric,
   availableRubrics,
   user,
+  isAdmin = false,
   onSelectRubric,
   onBack,
   onRequireSignIn,
@@ -396,20 +399,24 @@ export function RubricFiller({
     }
     setFormErrors([]);
 
-    let activeUser = user;
-    if (!activeUser) {
-      activeUser = await onRequireSignIn();
+    const useAdminSession = isAdmin && Boolean(getAdminToken());
+    if (!useAdminSession) {
+      let activeUser = user;
       if (!activeUser) {
-        setFormErrors([
-          'Silakan masuk dengan akun Google terlebih dahulu untuk menyimpan laporan ke arsip.',
-        ]);
-        return;
+        activeUser = await onRequireSignIn();
+        if (!activeUser) {
+          setFormErrors([
+            'Silakan masuk dengan akun Google terlebih dahulu untuk menyimpan laporan ke arsip.',
+          ]);
+          return;
+        }
       }
     }
 
     setSubmitting(true);
     try {
-      const response = await authFetch('/api/submissions', {
+      const fetcher = useAdminSession ? adminFetch : authFetch;
+      const response = await fetcher('/api/submissions', {
         method: 'POST',
         body: JSON.stringify({
           rubricId: rubric.id,

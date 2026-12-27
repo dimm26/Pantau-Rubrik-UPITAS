@@ -1,21 +1,47 @@
 import express from 'express';
 import { z } from 'zod';
-import { requireAuth, type AuthRequest } from './middleware/auth.js';
 import {
+  optionalAuth,
+  requireAdmin,
+  requireAuth,
+  requireAuthOrAdmin,
+  type AuthRequest,
+} from './middleware/auth.js';
+import {
+  claimFirstRunAdminCredential,
   createRubric,
   createSubmissionRecord,
   deleteRubric,
   deleteSubmissionById,
   ensureSeedRubrics,
+  getCollabInviteByToken,
+  getOrCreateSystemAdminUser,
   getOrCreateUser,
   getPublicStats,
   getRubricById,
+  getStoredAdminCredential,
   getSubmissionById,
   listRubrics,
   listSubmissions,
   listSupervisorRecaps,
+  manageSubmissionCollab,
+  removeCollabEntry,
   updateRubric,
+  upsertCollabEntry,
 } from './db/queries.js';
+import {
+  clearAdminLoginFailures,
+  getEnvAdminCredentials,
+  hashAdminPassword,
+  isAdminLoginRateLimited,
+  recordAdminLoginFailure,
+  signAdminSessionToken,
+  timingSafeStringEqual,
+  validateAdminPassword,
+  validateAdminUsername,
+  verifyAdminPassword,
+  verifyEnvAdminCredentials,
+} from './lib/adminAuth.js';
 import { validateRubricDraft } from './lib/scoring.js';
 import { getDbConfigStatus } from './db/index.js';
 
@@ -137,6 +163,40 @@ const createSubmissionSchema = z.object({
   attachments: z.array(attachmentSchema).max(6).default([]),
 });
 
+const collabEntrySchema = z.object({
+  name: z.string().trim().min(2, 'Nama pengawas minimal 2 karakter.').max(120),
+  roleLabel: z.string().trim().max(80).optional(),
+  scores: z.record(z.string(), z.number().finite()),
+  itemNotes: z.record(z.string(), z.string().max(600)).default({}),
+  signatureDataUrl: z
+    .string()
+    .min(100, 'Tanda tangan digital pengawas wajib dibubuhkan.')
+    .max(1_500_000)
+    .refine((s) => s.startsWith('data:image/png;base64,'), 'Tanda tangan harus berupa gambar PNG.'),
+});
+
+const adminLoginSchema = z.object({
+  username: z.string().trim().min(1, 'Username wajib diisi.').max(60),
+  password: z.string().min(1, 'Password wajib diisi.').max(128),
+});
+
+const adminSetupSchema = z.object({
+  username: z.string().trim().min(3, 'Username minimal 3 karakter.').max(40),
+  password: z.string().min(8, 'Password minimal 8 karakter.').max(128),
+  confirmPassword: z.string().optional(),
+});
+
+function getClientRateKey(req: express.Request): string {
+  return req.socket.remoteAddress || req.ip || 'unknown';
+}
+
+async function resolveAdminActorId(username: string): Promise<number> {
+  const envCreds = getEnvAdminCredentials();
+  const source: 'env' | 'db' = envCreds ? 'env' : 'db';
+  const profile = await getOrCreateSystemAdminUser(username, source);
+  return profile.id;
+}
+
 function parseId(raw: string): number | null {
   if (!/^\d+$/.test(raw)) return null;
   const num = Number(raw);
@@ -174,7 +234,7 @@ apiApp.get('/api/stats', async (_req, res) => {
   }
 });
 
-// Current authenticated user profile (atomic upsert)
+// Current authenticated Google Pengawas profile (always role: 'pengawas')
 apiApp.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
   try {
     const user = await getOrCreateUser(
@@ -187,6 +247,198 @@ apiApp.get('/api/me', requireAuth, async (req: AuthRequest, res) => {
     const msg = error instanceof Error ? error.message : 'Gagal memuat profil pengguna.';
     res.status(500).json({ error: msg });
   }
+});
+
+// Check whether admin username/password is configured (env overrides DB)
+apiApp.get('/api/admin/status', async (_req, res) => {
+  const envCreds = getEnvAdminCredentials();
+  if (envCreds) {
+    res.json({ configured: true, source: 'env' as const });
+    return;
+  }
+  const dbStatus = getDbConfigStatus();
+  if (!dbStatus.ok) {
+    res.json({ configured: false, source: 'none' as const });
+    return;
+  }
+  try {
+    const stored = await getStoredAdminCredential();
+    if (stored) {
+      res.json({ configured: true, source: 'db' as const });
+    } else {
+      res.json({ configured: false, source: 'none' as const });
+    }
+  } catch (error) {
+    console.error('GET /api/admin/status failed:', error);
+    res.status(500).json({ error: 'Gagal memeriksa status akun admin.' });
+  }
+});
+
+// One-time first-run admin account claim when neither env vars nor DB credential exist
+apiApp.post('/api/admin/setup', async (req, res) => {
+  const rateKey = `admin-setup:${getClientRateKey(req)}`;
+  if (isAdminLoginRateLimited(rateKey)) {
+    res.status(429).json({
+      error: 'Terlalu banyak percobaan. Silakan tunggu beberapa menit sebelum mencoba lagi.',
+    });
+    return;
+  }
+
+  const dbStatus = getDbConfigStatus();
+  if (!dbStatus.ok) {
+    res.status(503).json({ error: dbStatus.issue });
+    return;
+  }
+
+  if (getEnvAdminCredentials()) {
+    res.status(409).json({
+      error: 'Akun admin sudah diatur melalui environment variable server.',
+    });
+    return;
+  }
+
+  const parsed = adminSetupSchema.safeParse(req.body);
+  if (!parsed.success) {
+    recordAdminLoginFailure(rateKey);
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Data akun admin belum valid.',
+    });
+    return;
+  }
+
+  const { username, password, confirmPassword } = parsed.data;
+  const userErr = validateAdminUsername(username);
+  if (userErr) {
+    recordAdminLoginFailure(rateKey);
+    res.status(400).json({ error: userErr });
+    return;
+  }
+  const passErr = validateAdminPassword(password);
+  if (passErr) {
+    recordAdminLoginFailure(rateKey);
+    res.status(400).json({ error: passErr });
+    return;
+  }
+  if (confirmPassword !== undefined && confirmPassword !== password) {
+    res.status(400).json({ error: 'Konfirmasi password tidak cocok.' });
+    return;
+  }
+
+  try {
+    const existing = await getStoredAdminCredential();
+    if (existing) {
+      res.status(409).json({
+        error: 'Akun admin sudah pernah dibuat. Silakan login menggunakan username dan password admin.',
+      });
+      return;
+    }
+
+    const { salt, hash } = hashAdminPassword(password);
+    const saved = await claimFirstRunAdminCredential(username, salt, hash);
+    clearAdminLoginFailures(rateKey);
+    const token = signAdminSessionToken(saved.displayName);
+    res.status(201).json({
+      token,
+      user: { username: saved.displayName, role: 'admin' as const },
+      source: 'db' as const,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'ALREADY_CONFIGURED') {
+      res.status(409).json({
+        error: 'Akun admin sudah pernah dibuat. Silakan login menggunakan username dan password admin.',
+      });
+      return;
+    }
+    const msg = error instanceof Error ? error.message : 'Gagal membuat akun admin.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Admin username & password sign-in
+apiApp.post('/api/admin/login', async (req, res) => {
+  const rateKey = `admin-login:${getClientRateKey(req)}`;
+  if (isAdminLoginRateLimited(rateKey)) {
+    res.status(429).json({
+      error: 'Terlalu banyak percobaan login gagal. Silakan tunggu 10 menit.',
+    });
+    return;
+  }
+
+  const parsed = adminLoginSchema.safeParse(req.body);
+  if (!parsed.success) {
+    recordAdminLoginFailure(rateKey);
+    res.status(400).json({
+      error: parsed.error.issues[0]?.message || 'Username dan password wajib diisi.',
+    });
+    return;
+  }
+
+  const { username, password } = parsed.data;
+  const envCreds = getEnvAdminCredentials();
+
+  try {
+    if (envCreds) {
+      const ok = verifyEnvAdminCredentials(username, password, envCreds);
+      if (!ok) {
+        recordAdminLoginFailure(rateKey);
+        res.status(401).json({ error: 'Username atau password admin salah.' });
+        return;
+      }
+      clearAdminLoginFailures(rateKey);
+      const token = signAdminSessionToken(envCreds.username);
+      res.json({
+        token,
+        user: { username: envCreds.username, role: 'admin' as const },
+        source: 'env' as const,
+      });
+      return;
+    }
+
+    const dbStatus = getDbConfigStatus();
+    if (!dbStatus.ok) {
+      res.status(503).json({ error: dbStatus.issue });
+      return;
+    }
+
+    const stored = await getStoredAdminCredential();
+    if (!stored) {
+      res.status(404).json({
+        error: 'Akun admin belum diatur. Silakan selesaikan pengaturan admin pertama kali.',
+        needsSetup: true,
+      });
+      return;
+    }
+
+    const userMatch = timingSafeStringEqual(
+      username.trim().toLowerCase(),
+      stored.username.trim().toLowerCase(),
+    );
+    const passMatch = verifyAdminPassword(password, stored.salt, stored.hash);
+    if (!userMatch || !passMatch) {
+      recordAdminLoginFailure(rateKey);
+      res.status(401).json({ error: 'Username atau password admin salah.' });
+      return;
+    }
+
+    clearAdminLoginFailures(rateKey);
+    const token = signAdminSessionToken(stored.username);
+    res.json({
+      token,
+      user: { username: stored.username, role: 'admin' as const },
+      source: 'db' as const,
+    });
+  } catch (error) {
+    console.error('POST /api/admin/login failed:', error);
+    res.status(500).json({ error: 'Gagal memproses login admin.' });
+  }
+});
+
+apiApp.get('/api/admin/me', requireAdmin, (req: AuthRequest, res) => {
+  res.json({ user: req.admin });
+});
+
+apiApp.post('/api/admin/logout', (_req, res) => {
+  res.json({ ok: true });
 });
 
 // Public read-only rubrics list (auto-seeds on first request if empty)
@@ -230,19 +482,9 @@ apiApp.get('/api/rubrics/:id', async (req, res) => {
   }
 });
 
-// Create rubric (admin only)
-apiApp.post('/api/rubrics', requireAuth, async (req: AuthRequest, res) => {
+// Create rubric (admin username/password session only)
+apiApp.post('/api/rubrics', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
-    if (profile.role !== 'admin') {
-      res.status(403).json({ error: 'Hanya pengelola (admin) yang dapat menambahkan rubrik baru.' });
-      return;
-    }
-
     const parsed = rubricDraftSchema.safeParse(req.body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -258,7 +500,8 @@ apiApp.post('/api/rubrics', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const created = await createRubric(parsed.data, profile.id);
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
+    const created = await createRubric(parsed.data, adminUserId);
     res.status(201).json({ rubric: created });
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Gagal menambahkan rubrik.';
@@ -266,24 +509,14 @@ apiApp.post('/api/rubrics', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// Update rubric (admin only)
-apiApp.put('/api/rubrics/:id', requireAuth, async (req: AuthRequest, res) => {
+// Update rubric (admin username/password session only)
+apiApp.put('/api/rubrics/:id', requireAdmin, async (req: AuthRequest, res) => {
   const id = parseId(req.params.id);
   if (!id) {
     res.status(400).json({ error: 'ID rubrik tidak valid.' });
     return;
   }
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
-    if (profile.role !== 'admin') {
-      res.status(403).json({ error: 'Hanya pengelola (admin) yang dapat mengubah rubrik.' });
-      return;
-    }
-
     const parsed = rubricDraftSchema.safeParse(req.body);
     if (!parsed.success) {
       const firstIssue = parsed.error.issues[0];
@@ -308,24 +541,14 @@ apiApp.put('/api/rubrics/:id', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// Delete rubric (admin only)
-apiApp.delete('/api/rubrics/:id', requireAuth, async (req: AuthRequest, res) => {
+// Delete rubric (admin username/password session only)
+apiApp.delete('/api/rubrics/:id', requireAdmin, async (req: AuthRequest, res) => {
   const id = parseId(req.params.id);
   if (!id) {
     res.status(400).json({ error: 'ID rubrik tidak valid.' });
     return;
   }
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
-    if (profile.role !== 'admin') {
-      res.status(403).json({ error: 'Hanya pengelola (admin) yang dapat menghapus rubrik.' });
-      return;
-    }
-
     await deleteRubric(id);
     res.json({ ok: true });
   } catch (error) {
@@ -339,21 +562,17 @@ apiApp.delete('/api/rubrics/:id', requireAuth, async (req: AuthRequest, res) => 
   }
 });
 
-// List archived submissions (authenticated: admin sees all, pengawas sees own)
-apiApp.get('/api/submissions', requireAuth, async (req: AuthRequest, res) => {
+// List archived submissions (admin username/password session only)
+apiApp.get('/api/submissions', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
     const search = typeof req.query['q'] === 'string' ? req.query['q'] : undefined;
     const rubricIdRaw = typeof req.query['rubricId'] === 'string' ? req.query['rubricId'] : undefined;
     const rubricId = rubricIdRaw && /^\d+$/.test(rubricIdRaw) ? Number(rubricIdRaw) : undefined;
 
     const rows = await listSubmissions({
-      userId: profile.id,
-      isAdmin: profile.role === 'admin',
+      userId: adminUserId,
+      isAdmin: true,
       search,
       rubricId,
     });
@@ -364,14 +583,19 @@ apiApp.get('/api/submissions', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// Create submission
-apiApp.post('/api/submissions', requireAuth, async (req: AuthRequest, res) => {
+// Create submission (Google Pengawas OR Admin session)
+apiApp.post('/api/submissions', requireAuthOrAdmin, async (req: AuthRequest, res) => {
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
+    const isAdmin = Boolean(req.admin);
+    const actorUserId = isAdmin
+      ? await resolveAdminActorId(req.admin!.username)
+      : (
+          await getOrCreateUser(
+            req.user!.uid,
+            req.user!.email ?? '',
+            req.user!.name ?? '',
+          )
+        ).id;
 
     const parsed = createSubmissionSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -382,7 +606,7 @@ apiApp.post('/api/submissions', requireAuth, async (req: AuthRequest, res) => {
       return;
     }
 
-    const created = await createSubmissionRecord(parsed.data, profile.id);
+    const created = await createSubmissionRecord(parsed.data, actorUserId, isAdmin);
     res.status(201).json({ submission: created });
   } catch (error) {
     const msg = error instanceof Error ? error.message : 'Gagal menyimpan hasil pengawasan.';
@@ -394,22 +618,18 @@ apiApp.post('/api/submissions', requireAuth, async (req: AuthRequest, res) => {
   }
 });
 
-// Multi-supervisor average recap ("Nilai Akhir = Σ Nilai dari setiap pengawas ÷ Σ Pengawas")
-apiApp.get('/api/submissions/recap', requireAuth, async (req: AuthRequest, res) => {
+// Multi-supervisor average recap (admin username/password session only)
+apiApp.get('/api/submissions/recap', requireAdmin, async (req: AuthRequest, res) => {
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
     const rubricIdRaw = typeof req.query['rubricId'] === 'string' ? req.query['rubricId'] : undefined;
     const rubricId = rubricIdRaw && /^\d+$/.test(rubricIdRaw) ? Number(rubricIdRaw) : undefined;
     const committeeName =
       typeof req.query['committeeName'] === 'string' ? req.query['committeeName'] : undefined;
 
     const recaps = await listSupervisorRecaps({
-      userId: profile.id,
-      isAdmin: profile.role === 'admin',
+      userId: adminUserId,
+      isAdmin: true,
       rubricId,
       committeeName,
     });
@@ -421,20 +641,16 @@ apiApp.get('/api/submissions/recap', requireAuth, async (req: AuthRequest, res) 
   }
 });
 
-// Submission detail
-apiApp.get('/api/submissions/:id', requireAuth, async (req: AuthRequest, res) => {
+// Submission detail (admin username/password session only)
+apiApp.get('/api/submissions/:id', requireAdmin, async (req: AuthRequest, res) => {
   const id = parseId(req.params.id);
   if (!id) {
     res.status(400).json({ error: 'ID laporan tidak valid.' });
     return;
   }
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
-    const detail = await getSubmissionById(id, profile.id, profile.role === 'admin');
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
+    const detail = await getSubmissionById(id, adminUserId, true);
     if (!detail) {
       res.status(404).json({ error: 'Laporan tidak ditemukan.' });
       return;
@@ -450,20 +666,16 @@ apiApp.get('/api/submissions/:id', requireAuth, async (req: AuthRequest, res) =>
   }
 });
 
-// Delete submission
-apiApp.delete('/api/submissions/:id', requireAuth, async (req: AuthRequest, res) => {
+// Delete submission (admin username/password session only)
+apiApp.delete('/api/submissions/:id', requireAdmin, async (req: AuthRequest, res) => {
   const id = parseId(req.params.id);
   if (!id) {
     res.status(400).json({ error: 'ID laporan tidak valid.' });
     return;
   }
   try {
-    const profile = await getOrCreateUser(
-      req.user!.uid,
-      req.user!.email ?? '',
-      req.user!.name ?? '',
-    );
-    await deleteSubmissionById(id, profile.id, profile.role === 'admin');
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
+    await deleteSubmissionById(id, adminUserId, true);
     res.json({ ok: true });
   } catch (error) {
     if (error instanceof Error && error.message === 'FORBIDDEN') {
@@ -475,6 +687,165 @@ apiApp.delete('/api/submissions/:id', requireAuth, async (req: AuthRequest, res)
       return;
     }
     const msg = error instanceof Error ? error.message : 'Gagal menghapus laporan.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Create or rotate collaboration share link (admin username/password session only)
+apiApp.post('/api/submissions/:id/collab', requireAdmin, async (req: AuthRequest, res) => {
+  const id = parseId(req.params.id);
+  if (!id) {
+    res.status(400).json({ error: 'ID laporan tidak valid.' });
+    return;
+  }
+  try {
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
+    const result = await manageSubmissionCollab(id, adminUserId, true, 'create');
+    res.json({
+      token: result.token,
+      collabStatus: result.status,
+    });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'FORBIDDEN') {
+      res.status(403).json({ error: 'Hanya admin yang dapat membuat link kolaborasi.' });
+      return;
+    }
+    if (error instanceof Error && error.message === 'NOT_FOUND') {
+      res.status(404).json({ error: 'Laporan tidak ditemukan.' });
+      return;
+    }
+    const msg = error instanceof Error ? error.message : 'Gagal membuat link kolaborasi.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Disable active collaboration share link (admin username/password session only)
+apiApp.delete('/api/submissions/:id/collab', requireAdmin, async (req: AuthRequest, res) => {
+  const id = parseId(req.params.id);
+  if (!id) {
+    res.status(400).json({ error: 'ID laporan tidak valid.' });
+    return;
+  }
+  try {
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
+    const result = await manageSubmissionCollab(id, adminUserId, true, 'disable');
+    res.json({ collabStatus: result.status });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'FORBIDDEN') {
+      res.status(403).json({ error: 'Hanya admin yang dapat menonaktifkan link kolaborasi.' });
+      return;
+    }
+    if (error instanceof Error && error.message === 'NOT_FOUND') {
+      res.status(404).json({ error: 'Laporan tidak ditemukan.' });
+      return;
+    }
+    const msg = error instanceof Error ? error.message : 'Gagal menonaktifkan link kolaborasi.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Remove an additional supervisor entry from a collaborative submission (admin username/password session only)
+apiApp.delete('/api/submissions/:id/collab/entries/:entryId', requireAdmin, async (req: AuthRequest, res) => {
+  const id = parseId(req.params.id);
+  const entryId = (req.params.entryId || '').trim();
+  if (!id || !entryId || entryId.length > 80) {
+    res.status(400).json({ error: 'ID laporan atau entri pengawas tidak valid.' });
+    return;
+  }
+  try {
+    const adminUserId = await resolveAdminActorId(req.admin!.username);
+    const updated = await removeCollabEntry(id, adminUserId, true, entryId);
+    res.json({ submission: updated });
+  } catch (error) {
+    if (error instanceof Error && error.message === 'FORBIDDEN') {
+      res.status(403).json({ error: 'Hanya admin yang dapat menghapus nilai pengawas tambahan.' });
+      return;
+    }
+    if (error instanceof Error && (error.message === 'NOT_FOUND' || error.message === 'ENTRY_NOT_FOUND')) {
+      res.status(404).json({ error: 'Data pengawas tambahan tidak ditemukan.' });
+      return;
+    }
+    if (error instanceof Error && error.message === 'CANNOT_REMOVE_PRIMARY') {
+      res.status(400).json({ error: 'Pengawas 1 tidak dapat dihapus dari laporan utama.' });
+      return;
+    }
+    const msg = error instanceof Error ? error.message : 'Gagal menghapus nilai pengawas tambahan.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Preview collaboration invite (safe read-only metadata; loads selfEntry if signed in)
+apiApp.get('/api/collab/:token', optionalAuth, async (req: AuthRequest, res) => {
+  try {
+    const token = (req.params.token || '').trim();
+    const invite = await getCollabInviteByToken(token, req.user?.uid);
+    if (!invite) {
+      res.status(404).json({
+        error: 'Link kolaborasi tidak ditemukan atau sudah dinonaktifkan oleh admin.',
+      });
+      return;
+    }
+    res.json({ invite });
+  } catch (error) {
+    const msg = error instanceof Error ? error.message : 'Gagal memuat link kolaborasi.';
+    res.status(500).json({ error: msg });
+  }
+});
+
+// Submit or update collaborator's own rubric evaluation and digital signature
+apiApp.post('/api/collab/:token/entries', requireAuth, async (req: AuthRequest, res) => {
+  const token = (req.params.token || '').trim();
+  const parsed = collabEntrySchema.safeParse(req.body);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0];
+    res.status(400).json({
+      error: firstIssue?.message || 'Isian penilaian kolaborasi belum lengkap atau tidak valid.',
+    });
+    return;
+  }
+
+  try {
+    // Ensure user profile exists for audit consistency
+    await getOrCreateUser(
+      req.user!.uid,
+      req.user!.email ?? '',
+      req.user!.name ?? '',
+    );
+
+    const { invite, updatedExisting } = await upsertCollabEntry(
+      token,
+      req.user!.uid,
+      parsed.data,
+    );
+    res.json({ invite, updatedExisting });
+  } catch (error) {
+    if (error instanceof Error) {
+      if (error.message === 'COLLAB_NOT_FOUND') {
+        res.status(404).json({ error: 'Link kolaborasi tidak ditemukan atau sudah dinonaktifkan.' });
+        return;
+      }
+      if (error.message === 'COLLAB_EXPIRED') {
+        res.status(410).json({ error: 'Link kolaborasi ini sudah kedaluwarsa. Minta admin membuat link baru.' });
+        return;
+      }
+      if (error.message === 'CANNOT_OVERWRITE_PRIMARY') {
+        res.status(403).json({ error: 'Tidak dapat menimpa penilaian Pengawas 1.' });
+        return;
+      }
+      if (error.message === 'MAX_SUPERVISORS_REACHED') {
+        res.status(400).json({ error: 'Batas maksimal 50 pengawas pada satu laporan telah tercapai.' });
+        return;
+      }
+      if (
+        error.message.includes('belum diisi') ||
+        error.message.includes('belum lengkap') ||
+        error.message.includes('Rumus')
+      ) {
+        res.status(400).json({ error: error.message });
+        return;
+      }
+    }
+    const msg = error instanceof Error ? error.message : 'Gagal menyimpan penilaian kolaborasi.';
     res.status(500).json({ error: msg });
   }
 });

@@ -2,11 +2,17 @@ import { useState } from 'react';
 import {
   ArrowLeft,
   Check,
+  CheckCircle2,
+  Copy,
   Download,
   FileText,
+  Link2,
   Printer,
+  RefreshCw,
+  ShieldOff,
   Trash2,
 } from 'lucide-react';
+import { adminFetch } from '../lib/adminClient.ts';
 import { formatDateId, formatScore, getItemScoreValue } from '../lib/scoring.ts';
 import {
   downloadSubmissionPdf,
@@ -14,12 +20,15 @@ import {
   formatGradeLegendLines,
 } from '../lib/pdfExport.ts';
 import { formatBytes } from '../lib/fileUtils.ts';
-import type { RubricItem, SubmissionDetail } from '../lib/types.ts';
+import type { CollabStatus, RubricItem, SubmissionDetail } from '../lib/types.ts';
 
 interface SubmissionReportViewProps {
   submission: SubmissionDetail;
   onBack: () => void;
+  backLabel?: string;
+  isAdmin?: boolean;
   onDelete?: (id: number) => Promise<void>;
+  onUpdated?: (submission: SubmissionDetail) => void;
   canDelete?: boolean;
 }
 
@@ -45,13 +54,123 @@ function detectScaleCols(items: RubricItem[]): number[] | null {
 export function SubmissionReportView({
   submission,
   onBack,
+  backLabel,
+  isAdmin = false,
   onDelete,
+  onUpdated,
   canDelete = false,
 }: SubmissionReportViewProps) {
   const [exporting, setExporting] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState('');
+
+  const [collabOpen, setCollabOpen] = useState(false);
+  const [collabBusy, setCollabBusy] = useState(false);
+  const [collabLink, setCollabLink] = useState('');
+  const [collabStatus, setCollabStatus] = useState<CollabStatus | null>(
+    submission.collabStatus ?? null,
+  );
+  const [copied, setCopied] = useState(false);
+  const [removingEntryId, setRemovingEntryId] = useState<string | null>(null);
+
+  const canManage = isAdmin && Boolean(submission.canManage);
+
+  const handleRefresh = async () => {
+    setError('');
+    setRefreshing(true);
+    try {
+      const res = await adminFetch(`/api/submissions/${submission.id}`);
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal memuat ulang laporan.');
+      }
+      const next: SubmissionDetail = data.submission;
+      setCollabStatus(next.collabStatus ?? null);
+      onUpdated?.(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal memuat ulang laporan.');
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  const handleGenerateCollabLink = async () => {
+    setError('');
+    setCollabBusy(true);
+    setCopied(false);
+    try {
+      const res = await adminFetch(`/api/submissions/${submission.id}/collab`, {
+        method: 'POST',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal membuat link kolaborasi.');
+      }
+      const url = `${window.location.origin}/?kolaborasi=${encodeURIComponent(data.token)}`;
+      setCollabLink(url);
+      setCollabStatus(data.collabStatus);
+      setCollabOpen(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal membuat link kolaborasi.');
+    } finally {
+      setCollabBusy(false);
+    }
+  };
+
+  const handleDisableCollab = async () => {
+    setError('');
+    setCollabBusy(true);
+    try {
+      const res = await adminFetch(`/api/submissions/${submission.id}/collab`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal menonaktifkan link kolaborasi.');
+      }
+      setCollabLink('');
+      setCollabStatus(data.collabStatus);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menonaktifkan link kolaborasi.');
+    } finally {
+      setCollabBusy(false);
+    }
+  };
+
+  const handleCopyLink = async () => {
+    if (!collabLink) return;
+    try {
+      await navigator.clipboard.writeText(collabLink);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setError('Gagal menyalin otomatis. Silakan pilih dan salin tautan secara manual.');
+    }
+  };
+
+  const handleRemoveEntry = async (entryId: string) => {
+    setError('');
+    setRemovingEntryId(entryId);
+    try {
+      const res = await adminFetch(
+        `/api/submissions/${submission.id}/collab/entries/${encodeURIComponent(entryId)}`,
+        { method: 'DELETE' },
+      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'Gagal menghapus nilai pengawas tambahan.');
+      }
+      const next: SubmissionDetail = data.submission;
+      setCollabStatus(next.collabStatus ?? null);
+      onUpdated?.(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal menghapus nilai pengawas tambahan.');
+    } finally {
+      setRemovingEntryId(null);
+    }
+  };
 
   const handleDownloadPdf = async () => {
     setError('');
@@ -107,10 +226,36 @@ export function SubmissionReportView({
           className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#CCE5EB] bg-white px-4 py-2 text-sm font-medium text-[#15424E] transition-colors hover:bg-[#EFF9FB] whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:hover:bg-[#18333D]"
         >
           <ArrowLeft className="h-4 w-4" />
-          Kembali ke Arsip
+          {backLabel || (isAdmin ? 'Kembali ke Arsip' : 'Kembali ke Beranda')}
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {canManage && (
+            <>
+              <button
+                type="button"
+                onClick={() => void handleRefresh()}
+                disabled={refreshing}
+                title="Muat ulang jika pengawas tambahan baru saja mengirim penilaian"
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-[#CCE5EB] bg-white px-3.5 py-2 text-sm font-medium text-[#15424E] transition-colors hover:bg-[#EFF9FB] disabled:opacity-60 whitespace-nowrap shrink-0 dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:hover:bg-[#18333D]"
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+                Muat Ulang
+              </button>
+              <button
+                type="button"
+                onClick={() => setCollabOpen((v) => !v)}
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-xl border px-4 py-2 text-sm font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  collabStatus?.enabled
+                    ? 'border-[#63BAC9] bg-[#EFF9FB] text-[#287D8D] dark:border-[#63BAC9] dark:bg-[#18333D] dark:text-[#7CD0DE]'
+                    : 'border-[#CCE5EB] bg-white text-[#15424E] hover:bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8] dark:hover:bg-[#18333D]'
+                }`}
+              >
+                <Link2 className="h-4 w-4" />
+                {collabStatus?.enabled ? 'Link Kolaborasi Aktif' : 'Bagikan Link'}
+              </button>
+            </>
+          )}
           {canDelete && onDelete && (
             <button
               type="button"
@@ -140,6 +285,108 @@ export function SubmissionReportView({
           </button>
         </div>
       </div>
+
+      {/* Collaboration Share Panel (owner/admin only, hidden in print) */}
+      {canManage && collabOpen && (
+        <section
+          aria-label="Pengaturan link kolaborasi pengawas"
+          className="no-print overflow-hidden rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] dark:border-[#274B58] dark:bg-[#18333D]"
+        >
+          <div className="h-1 w-full bg-gradient-to-r from-[#63BAC9] to-[#D87EA7]" aria-hidden="true" />
+          <div className="space-y-4 p-5">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div className="min-w-0 flex-1">
+                <h2 className="font-serif-display text-lg font-bold text-[#15424E] dark:text-[#EAF6F8]">
+                  Link Kolaborasi Pengawas Tambahan
+                </h2>
+                <p className="mt-0.5 text-sm text-[#4C717B] dark:text-[#9FC2CC]">
+                  Bagikan link ini agar pengawas ke-2, ke-3, dst. bisa langsung mengisi indikator dan tanda tangan digital dari laptop masing-masing ke dalam satu laporan & PDF gabungan ini.
+                </p>
+              </div>
+              <span
+                className={`shrink-0 self-start whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-semibold ${
+                  collabStatus?.enabled
+                    ? 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300'
+                    : 'border-[#CCE5EB] bg-white text-[#4C717B] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]'
+                }`}
+              >
+                {collabStatus?.enabled
+                  ? `Aktif · ${collabStatus.entryCount} pengawas tambahan`
+                  : collabStatus?.expired
+                    ? 'Kedaluwarsa'
+                    : 'Belum aktif'}
+              </span>
+            </div>
+
+            {collabLink ? (
+              <div className="space-y-2">
+                <div className="flex flex-col gap-2 sm:flex-row">
+                  <input
+                    type="text"
+                    readOnly
+                    value={collabLink}
+                    aria-label="Tautan kolaborasi pengawas"
+                    onFocus={(e) => e.currentTarget.select()}
+                    className="min-w-0 flex-1 rounded-xl border border-[#CCE5EB] bg-white px-3.5 py-2.5 font-mono text-xs text-[#15424E] focus:border-[#63BAC9] focus:outline-none dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#EAF6F8]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyLink()}
+                    className="inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl bg-[#D87EA7] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#C46390] whitespace-nowrap"
+                  >
+                    {copied ? (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        Tersalin
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="h-4 w-4" />
+                        Salin Link
+                      </>
+                    )}
+                  </button>
+                </div>
+                <p className="text-xs text-[#4C717B] dark:text-[#9FC2CC]">
+                  Salin dan kirim link ini sekarang (demi keamanan, link penuh hanya ditampilkan saat baru dibuat). Berlaku 14 hari sejak dibuat.
+                </p>
+              </div>
+            ) : collabStatus?.enabled ? (
+              <p className="rounded-xl border border-[#CCE5EB] bg-white/80 px-3.5 py-2.5 text-xs text-[#4C717B] dark:border-[#274B58] dark:bg-[#0F2026] dark:text-[#9FC2CC]">
+                Link kolaborasi saat ini sedang aktif sampai{' '}
+                <strong>{formatDateId(collabStatus.expiresAt.slice(0, 10))}</strong>. Demi keamanan, tautan lama tidak ditampilkan ulang. Klik <strong>Buat Link Baru</strong> jika Anda perlu menyalin link baru (link lama akan otomatis nonaktif).
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                disabled={collabBusy}
+                onClick={() => void handleGenerateCollabLink()}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-[#287D8D] px-4 py-2 text-xs font-semibold text-white transition-colors hover:bg-[#1F6572] disabled:opacity-60"
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                {collabBusy
+                  ? 'Memproses...'
+                  : collabStatus?.enabled
+                    ? 'Buat Link Baru'
+                    : 'Buat Link Kolaborasi'}
+              </button>
+              {collabStatus?.enabled && (
+                <button
+                  type="button"
+                  disabled={collabBusy}
+                  onClick={() => void handleDisableCollab()}
+                  className="inline-flex min-h-[40px] items-center gap-2 rounded-xl border border-rose-200 bg-white px-4 py-2 text-xs font-semibold text-rose-700 transition-colors hover:bg-rose-50 disabled:opacity-60 dark:border-rose-900/60 dark:bg-[#0F2026] dark:text-rose-300"
+                >
+                  <ShieldOff className="h-3.5 w-3.5" />
+                  Nonaktifkan Link
+                </button>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {error && (
         <div className="no-print rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800 dark:border-rose-900/60 dark:bg-rose-950/50 dark:text-rose-200">
@@ -190,7 +437,7 @@ export function SubmissionReportView({
               HIMPUNAN MAHASISWA PENDIDIKAN GURU SEKOLAH DASAR
             </p>
             <p className="text-sm font-bold tracking-wide sm:text-[15px]">
-              DEWAN LEGISLATIF HMPGSD XII
+              DEWAN LEGISLATIF HMPGSD XIII
             </p>
             <p className="text-sm font-bold tracking-wide sm:text-[15px]">
               UNIVERSITAS PENDIDIKAN INDONESIA
@@ -465,6 +712,11 @@ export function SubmissionReportView({
                     <th className="border border-black px-3 py-2 text-center font-bold">Metode</th>
                     <th className="border border-black px-3 py-2 text-center font-bold">Nilai (N)</th>
                     <th className="border border-black px-3 py-2 text-center font-bold">Predikat</th>
+                    {canManage && submission.evaluatedPeople.length > 1 && (
+                      <th className="no-print w-16 border border-black px-2 py-2 text-center font-bold">
+                        Aksi
+                      </th>
+                    )}
                   </tr>
                 </thead>
                 <tbody>
@@ -486,6 +738,22 @@ export function SubmissionReportView({
                       <td className="border border-black px-3 py-2 text-center">
                         {p.gradeLetter} ({p.gradeLabel})
                       </td>
+                      {canManage && submission.evaluatedPeople!.length > 1 && (
+                        <td className="no-print border border-black px-2 py-2 text-center">
+                          {idx === 0 ? (
+                            <span className="text-[11px] text-neutral-500">Utama</span>
+                          ) : (
+                            <button
+                              type="button"
+                              disabled={removingEntryId === p.id}
+                              onClick={() => void handleRemoveEntry(p.id)}
+                              className="text-xs font-sans font-medium text-rose-700 underline underline-offset-2 hover:text-rose-900 disabled:opacity-50"
+                            >
+                              {removingEntryId === p.id ? '...' : 'Hapus'}
+                            </button>
+                          )}
+                        </td>
+                      )}
                     </tr>
                   ))}
                   {submission.evaluatedPeople.length > 1 && (
@@ -499,6 +767,7 @@ export function SubmissionReportView({
                       <td className="border border-black px-3 py-2 text-center font-bold">
                         {submission.gradeLetter} ({submission.gradeLabel})
                       </td>
+                      {canManage && <td className="no-print border border-black" />}
                     </tr>
                   )}
                 </tbody>

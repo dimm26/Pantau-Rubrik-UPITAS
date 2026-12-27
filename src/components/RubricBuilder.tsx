@@ -13,7 +13,7 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import { authFetch } from '../lib/firebase.ts';
+import { adminFetch } from '../lib/adminClient.ts';
 import {
   CORE_EVENT_ORDER,
   getPositionMonogram,
@@ -27,7 +27,6 @@ import {
 import {
   DEFAULT_GRADE_THRESHOLDS,
   FORMULA_LABELS,
-  type AuthUserProfile,
   type FormulaType,
   type GradeTone,
   type ItemInputType,
@@ -40,8 +39,8 @@ import {
 interface RubricBuilderProps {
   rubrics: Rubric[];
   initialEventName?: string | null;
-  user: AuthUserProfile | null;
-  onSignIn: () => Promise<void>;
+  isAdmin: boolean;
+  onRequireAdminLogin: () => void;
   onRubricsChanged: () => Promise<void>;
   onFillRubric: (rubric: Rubric) => void;
 }
@@ -145,8 +144,8 @@ const LABEL_CLASS =
 export function RubricBuilder({
   rubrics,
   initialEventName,
-  user,
-  onSignIn,
+  isAdmin,
+  onRequireAdminLogin,
   onRubricsChanged,
   onFillRubric,
 }: RubricBuilderProps) {
@@ -159,8 +158,6 @@ export function RubricBuilder({
   const [deletingId, setDeletingId] = useState<number | null>(null);
   const [search, setSearch] = useState('');
   const [eventFilter, setEventFilter] = useState<string>(initialEventName || 'semua');
-
-  const isAdmin = user?.role === 'admin';
 
   useEffect(() => {
     if (initialEventName) {
@@ -224,7 +221,7 @@ export function RubricBuilder({
     setError('');
     setNotice('');
     try {
-      const res = await authFetch(`/api/rubrics/${id}`, { method: 'DELETE' });
+      const res = await adminFetch(`/api/rubrics/${id}`, { method: 'DELETE' });
       const data = await res.json();
       if (!res.ok) {
         throw new Error(data.error || 'Gagal menghapus rubrik.');
@@ -278,7 +275,7 @@ export function RubricBuilder({
 
       const url = editingId ? `/api/rubrics/${editingId}` : '/api/rubrics';
       const method = editingId ? 'PUT' : 'POST';
-      const res = await authFetch(url, {
+      const res = await adminFetch(url, {
         method,
         body: JSON.stringify(payload),
       });
@@ -303,44 +300,28 @@ export function RubricBuilder({
     }
   };
 
-  if (!user) {
+  if (!isAdmin) {
     return (
       <div className="mx-auto max-w-xl rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
         <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#D87EA7] text-white shadow-sm">
           <Lock className="h-6 w-6" />
         </div>
         <h1 className="mt-4 font-serif-display text-2xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
-          Masuk untuk Mengelola Rubrik
+          Login Admin Diperlukan
         </h1>
         <p className="mt-2 text-sm leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
-          Pengelola HMPGSD XIII dapat menambahkan jenis kegiatan baru, menambah jabatan panitia, mengatur indikator, dan menyesuaikan rumus penilaian.
+          Menu Kelola Rubrik hanya dapat diakses oleh admin menggunakan username dan password admin.
         </p>
         <motion.button
           whileHover={{ y: -1 }}
           whileTap={{ scale: 0.96 }}
           type="button"
-          onClick={() => void onSignIn()}
+          onClick={onRequireAdminLogin}
           className="mt-6 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-[#D87EA7] px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#C46390]"
         >
           <LogIn className="h-4 w-4" />
-          Masuk dengan Google
+          Login Admin
         </motion.button>
-      </div>
-    );
-  }
-
-  if (!isAdmin) {
-    return (
-      <div className="mx-auto max-w-xl rounded-2xl border border-[#CCE5EB] bg-[#EFF9FB] px-6 py-12 text-center dark:border-[#274B58] dark:bg-[#18333D]">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-[#63BAC9] text-white shadow-sm">
-          <Lock className="h-6 w-6" />
-        </div>
-        <h1 className="mt-4 font-serif-display text-2xl font-bold text-[#15424E] dark:text-[#EAF6F8]">
-          Akses Khusus Pengelola
-        </h1>
-        <p className="mt-2 text-sm leading-relaxed text-[#4C717B] dark:text-[#9FC2CC]">
-          Akun Anda terdaftar dengan peran <strong>Pengawas</strong>. Anda tetap dapat memilih seluruh jenis kegiatan dan jabatan panitia, mengisi nilai, menandatangani laporan, serta mengunduh PDF.
-        </p>
       </div>
     );
   }

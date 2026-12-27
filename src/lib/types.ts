@@ -129,7 +129,48 @@ export interface SubmissionSummary {
   gradeLetter: string;
   passed: boolean;
   attachmentCount: number;
+  supervisorCount?: number;
   createdAt: string;
+}
+
+export interface CollabStatus {
+  enabled: boolean;
+  createdAt: string;
+  expiresAt: string;
+  expired: boolean;
+  entryCount: number;
+}
+
+export interface CollabParticipantSummary {
+  name: string;
+  roleLabel?: string;
+  entryMode: 'rubric' | 'direct';
+  finalScore: number;
+  gradeLetter: string;
+  hasSignature: boolean;
+  isPrimary: boolean;
+  isSelf?: boolean;
+}
+
+export interface CollabInviteView {
+  submissionCode: string;
+  committeeName: string;
+  assessmentDate: string;
+  primaryAssessorName: string;
+  rubric: Rubric;
+  participants: CollabParticipantSummary[];
+  averageScore: number;
+  gradeLetter: string;
+  gradeLabel: string;
+  expiresAt: string;
+  expired: boolean;
+  selfEntry?: {
+    name: string;
+    roleLabel?: string;
+    scores: Record<string, number>;
+    itemNotes: Record<string, string>;
+    signatureDataUrl?: string;
+  } | null;
 }
 
 export interface SupervisorRecapEntry {
@@ -214,6 +255,8 @@ export interface SubmissionDetail {
   attachments: SubmissionAttachment[];
   evaluatedPeople?: EvaluatedPersonResult[];
   supervisorRecap?: SupervisorRecap | null;
+  collabStatus?: CollabStatus | null;
+  canManage?: boolean;
   createdAt: string;
 }
 
